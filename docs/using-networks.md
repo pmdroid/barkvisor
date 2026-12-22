@@ -18,11 +18,9 @@ Windows Devices support NAT. Bridge management is available on macOS and Linux.
 
 This tab lists network interfaces, their addresses, link state, bridge membership, and owning Device.
 
-Select an interface to inspect or edit it. The DHCP address is read-only. You can add static addresses alongside it. Gateway and DNS settings apply to the interface, not to each additional address.
+Select an interface to see its addresses, gateway, and DNS servers. They are read-only here. To change them, use the operating system's own network settings, or SSH on a server without a screen.
 
-Click **Apply** to review the proposed changes before they take effect. After applying, click **Keep changes** within 60 seconds. Otherwise, BarkVisor rolls them back.
-
-Changing an interface that carries your browser or SSH connection can interrupt that connection. Review the warning before applying.
+Addresses that you added with an earlier BarkVisor version stay in place.
 
 ## Create a bridge
 
@@ -30,7 +28,9 @@ Changing an interface that carries your browser or SSH connection can interrupt 
 2. Choose the Device and an unused network interface.
 3. Keep the suggested bridge name, such as `br0`, or enter another.
 4. Click **Apply**, review the changes, and confirm.
-5. Click **Keep changes** within 60 seconds.
+5. Click **Keep changes** within 60 seconds. Otherwise, BarkVisor rolls them back.
+
+Changing an interface that carries your browser or SSH connection can interrupt that connection. Review the warning before applying.
 
 BarkVisor creates the bridge and a bridged VM network for it. You can then choose bridged networking when creating or editing a VM.
 

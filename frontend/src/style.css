@@ -573,11 +573,6 @@ input, textarea { caret-color: var(--accent); }
   flex-direction: column;
   gap: 14px;
 }
-.iface-fields-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-}
 .iface-drawer-actions {
   display: flex;
   gap: 8px;

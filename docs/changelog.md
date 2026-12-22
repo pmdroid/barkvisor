@@ -4,6 +4,8 @@ Release notes for BarkVisor. The [user guides](using-overview.md) describe curre
 
 ## Unreleased
 
+- The Networks page shows a Device's addresses, gateway, and DNS servers but no longer changes them. Addresses added with an earlier version stay in place. Creating and deleting a bridge still works.
+
 ## 1.0.0-alpha.13 — 2026-09-19
 
 - Windows zip packages compile.
