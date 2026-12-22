@@ -66,7 +66,13 @@ public struct QEMUArgv: Equatable, Sendable {
         guard pidAlive else { return .cleanupDead }
         guard executableIsQEMU else { return .dropStalePidFile }
         guard let argvUUID else { return .adopt }
-        return argvUUID.caseInsensitiveCompare(vmID) == .orderedSame ? .adopt : .dropStalePidFile
+        return isRuntimeUUID(argvUUID, of: vmID) ? .adopt : .dropStalePidFile
+    }
+
+    /// Whether a process started with this `-uuid` belongs to the Workload.
+    private static func isRuntimeUUID(_ argvUUID: String, of vmID: String) -> Bool {
+        argvUUID.caseInsensitiveCompare(vmID) == .orderedSame
+            || argvUUID.caseInsensitiveCompare(QEMUBuilder.runtimeUUID(vmID)) == .orderedSame
     }
 
     public static func reportsWriteLock(_ stderr: String) -> Bool {
@@ -91,7 +97,7 @@ public struct QEMUArgv: Equatable, Sendable {
             guard let argv = QEMUArgv(arguments: entry.arguments), usesDisk(argv, diskPaths) else {
                 continue
             }
-            let owned = argv.uuid.map { $0.caseInsensitiveCompare(vmID) == .orderedSame } ?? false
+            let owned = argv.uuid.map { isRuntimeUUID($0, of: vmID) } ?? false
             if owned {
                 selfPid = entry.pid
             } else if foreign == nil {

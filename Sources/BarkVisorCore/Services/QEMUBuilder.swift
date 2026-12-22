@@ -1,3 +1,4 @@
+import Crypto
 import Foundation
 
 public struct QEMULaunchConfig: Sendable {
@@ -711,7 +712,7 @@ public enum QEMUBuilder {
         var args: [String] = [
             "-device", "virtio-balloon-pci",
             "-device", "virtio-rng-pci",
-            "-name", sanitizedName, "-uuid", vmID,
+            "-name", sanitizedName, "-uuid", Self.runtimeUUID(vmID),
         ]
         if let dataDir = BundleResolver.qemuDataDir() {
             args += ["-L", dataDir.path]
@@ -972,4 +973,19 @@ public enum QEMUBuilder {
         }
     }
 }
+
+extension QEMUBuilder {
+    /// The value QEMU gets for `-uuid`, which accepts nothing but a UUID.
+    ///
+    /// A Workload may have a chosen ID such as `prod-vm`. Its UUID is derived from a
+    /// digest of the ID, so it is the same on every start and differs between IDs.
+    public static func runtimeUUID(_ vmID: String) -> String {
+        if UUID(uuidString: vmID) != nil { return vmID }
+        var bytes = Array(SHA256.hash(data: Data(vmID.utf8)).prefix(16))
+        bytes[6] = (bytes[6] & 0x0F) | 0x80 // version 8: application-defined
+        bytes[8] = (bytes[8] & 0x3F) | 0x80
+        return bytes.withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)).uuidString }
+    }
+}
+
 // swiftlint:enable file_length
