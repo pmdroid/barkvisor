@@ -72,6 +72,23 @@ public struct CommandResult: Sendable {
     }
 }
 
+/// Result of a run that may have been stopped at its timeout, with what it printed until then.
+public struct PartialCommandResult: Sendable {
+    public let timedOut: Bool
+    public let exitCode: Int32
+    public let output: String
+
+    public init(timedOut: Bool, exitCode: Int32, output: String) {
+        self.timedOut = timedOut
+        self.exitCode = exitCode
+        self.output = output
+    }
+
+    public var succeeded: Bool {
+        !timedOut && exitCode == 0
+    }
+}
+
 public enum PlatformProcess {
     /// Best-effort argv for a live process, or nil.
     public static func arguments(pid: Int32) -> [String]? {
@@ -225,6 +242,58 @@ public enum PlatformProcess {
             timeout: timeout,
             currentDirectory: currentDirectory,
             extraEnvironment: extraEnvironment,
+        )
+    }
+
+    /// Like `run`, for a command that prints something useful and then waits for a person.
+    /// At the timeout the process is stopped and its output so far is returned.
+    public static func runKeepingOutput(
+        path: String,
+        arguments: [String],
+        timeout: TimeInterval,
+    ) throws -> PartialCommandResult {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: path)
+        process.arguments = arguments
+        process.standardInput = FileHandle.nullDevice
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        let box = DataBox()
+        let exitFlag = ExitFlag()
+        process.terminationHandler = { _ in exitFlag.mark() }
+        try process.run()
+        pipe.fileHandleForWriting.closeFile()
+        let handle = pipe.fileHandleForReading
+        // Piece by piece: a child of the command can hold the pipe open after the command is gone.
+        let reader = Thread {
+            while case let chunk = handle.availableData, !chunk.isEmpty {
+                box.append(chunk)
+            }
+        }
+        reader.start()
+
+        let deadline = Date().addingTimeInterval(timeout)
+        while !exitFlag.isExited, Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        let timedOut = !exitFlag.isExited
+        if timedOut {
+            #if !os(Windows)
+                kill(process.processIdentifier, SIGKILL)
+            #else
+                process.terminate()
+            #endif
+        }
+        let drainDeadline = Date().addingTimeInterval(1)
+        while !exitFlag.isExited || !reader.isFinished, Date() < drainDeadline {
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        if exitFlag.isExited { process.waitUntilExit() }
+        return PartialCommandResult(
+            timedOut: timedOut,
+            exitCode: timedOut || !exitFlag.isExited ? -1 : process.terminationStatus,
+            output: String(data: box.data, encoding: .utf8) ?? "",
         )
     }
 

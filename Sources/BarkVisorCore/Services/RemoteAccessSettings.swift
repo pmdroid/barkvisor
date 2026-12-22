@@ -3,6 +3,8 @@ import GRDB
 
 public enum RemoteAccessSettings {
     public static let advertiseUrlKey = "remote_access.advertise_url"
+    /// Where passkeys work: a name with HTTPS, as `https://name[:port]`.
+    public static let secureUrlKey = "remote_access.secure_url"
 
     public struct Snapshot: Sendable, Equatable {
         public var deviceUrl: String?
@@ -16,6 +18,25 @@ public enum RemoteAccessSettings {
         let urlRaw = try AppSetting.fetchOne(db, key: advertiseUrlKey)?.value ?? ""
         let url = urlRaw.trimmingCharacters(in: .whitespacesAndNewlines)
         return Snapshot(deviceUrl: url.isEmpty ? nil : url)
+    }
+
+    public static func loadSecureUrl(from db: Database) throws -> String? {
+        try AppSetting.fetchOne(db, key: secureUrlKey)?.value
+    }
+
+    /// Called when a passkey is added. `localhost` is not an address other computers can open.
+    static func rememberSecureUrl(origin: String, db: Database) throws {
+        guard let url = secureUrl(fromOrigin: origin) else { return }
+        try AppSetting(key: secureUrlKey, value: url).save(db, onConflict: .replace)
+    }
+
+    static func secureUrl(fromOrigin origin: String) -> String? {
+        guard let url = URL(string: origin), url.scheme?.lowercased() == "https",
+              let host = url.host?.lowercased(), !host.isEmpty,
+              host != "localhost", !host.hasSuffix(".localhost")
+        else { return nil }
+        guard let port = url.port, port != 443 else { return "https://\(host)" }
+        return "https://\(host):\(port)"
     }
 
     public static func parseAdvertiseHost(_ raw: String?) throws -> String? {

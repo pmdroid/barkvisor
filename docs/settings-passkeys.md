@@ -6,6 +6,8 @@ Passkeys need a WebAuthn-capable browser in a secure context: **https** or **loc
 
 First-run setup registers the first passkey. Add more here.
 
+If you open this tab at an address where passkeys do not work, it offers the same choices as setup: Tailscale, your own domain, or a tunnel. See [Choose a secure address](getting-started-first-launch.md#choose-a-secure-address).
+
 ## Add a passkey
 
 1. Open **Settings → Passkeys** (`?tab=passkeys`).
@@ -26,7 +28,7 @@ When your passkey is out of reach, run this on the Device:
 sudo barkvisor sign-in-code
 ```
 
-It prints the Device's addresses and a one-time code that works for 10 minutes. On the login page, click **Use a one-time code instead** and enter it. Then add a passkey for the address you use here in Settings. Each code works once, a new code replaces the last one, and the [Audit log](settings-audit-log.md) records when one is printed.
+It prints the Device's addresses and a one-time code that works for 10 minutes. On the login page, click **Use a one-time code instead** and enter it. At an address where passkeys do not work, the code field is already there. Then add a passkey for the address you use here in Settings. Each code works once, a new code replaces the last one, and the [Audit log](settings-audit-log.md) records when one is printed.
 
 On Windows, leave out `sudo` and use a terminal opened as administrator.
 

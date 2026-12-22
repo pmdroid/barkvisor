@@ -28,6 +28,9 @@ struct SetupController: RouteCollection {
         setup.put("device-name", use: updateDeviceName)
         setup.get("browse", use: browseDirectory)
         setup.post("browse", "mkdir", use: createBrowseFolder)
+        setup.get("secure-address", use: getSecureAddress)
+        setup.post("secure-address", "tailscale", use: turnOnTailscale)
+        setup.post("secure-address", "code", use: issueMoveCode)
         setup.post("complete", use: complete)
     }
 
@@ -53,7 +56,14 @@ struct SetupController: RouteCollection {
         let proxied: Bool
         /// What this browser needs before it can take the next setup step.
         let access: SetupAccess
+        /// Changes with every start. A browser compares it to tell that another address
+        /// reaches this same server.
+        let instance: String
+        /// The saved address where passkeys work.
+        let secureUrl: String?
     }
+
+    static let instance = UUID().uuidString
 
     /// Resume join-ready only after identity is complete. A pairing receipt can
     /// exist after a failed applyTrust; finishSetup then has no admin and no Back.
@@ -75,6 +85,7 @@ struct SetupController: RouteCollection {
             try (
                 hasAdmin: User.hasProvisionedAdmin(db),
                 libraryChosen: LibrarySettings.hasExplicitDirectory(from: db),
+                secureUrl: RemoteAccessSettings.loadSecureUrl(from: db),
             )
         }
         let joined = Self.shouldReportJoined(
@@ -94,6 +105,8 @@ struct SetupController: RouteCollection {
             authMode: Config.authMode.rawValue,
             proxied: AuthBypass.isProxied(req),
             access: SetupAccess.evaluate(req, keys: keys),
+            instance: Self.instance,
+            secureUrl: snapshot.secureUrl,
         )
     }
 
@@ -461,6 +474,11 @@ struct SetupController: RouteCollection {
 
     // MARK: - Complete
 
+    struct CompleteRequest: Content {
+        /// Finish where no passkey works. Signing in takes a one-time code until one is added.
+        var withoutPasskey: Bool?
+    }
+
     struct CompleteResponse: Content {
         let success: Bool
         let token: String?
@@ -472,18 +490,19 @@ struct SetupController: RouteCollection {
             throw Abort(.notFound)
         }
 
-        let admin = try await req.db.read { db in
-            try User.fetchProvisionedAdmin(db)
-        }
-        guard let admin else {
-            throw Abort(.badRequest, reason: "Add a passkey before completing setup")
-        }
-
-        let libraryChosen = try await req.db.read { db in
-            try LibrarySettings.hasExplicitDirectory(from: db)
-        }
-        guard libraryChosen else {
-            throw Abort(.badRequest, reason: "Library folder must be chosen before completing setup")
+        let withoutPasskey = (try? req.content.decode(CompleteRequest.self))?.withoutPasskey == true
+        let admin = try await req.db.write { db in
+            let existing = try User.fetchProvisionedAdmin(db)
+            guard existing != nil || withoutPasskey else {
+                throw Abort(.badRequest, reason: "Add a passkey before completing setup")
+            }
+            guard try LibrarySettings.hasExplicitDirectory(from: db) else {
+                throw Abort(.badRequest, reason: "Library folder must be chosen before completing setup")
+            }
+            if let existing { return existing }
+            let user = try User.ensureSetupAdmin(db)
+            try User.finishSetupWithoutPasskey(user, db: db)
+            return user
         }
 
         // Generate a JWT so the frontend can auto-login
@@ -518,6 +537,39 @@ struct SetupController: RouteCollection {
         }
         let body = try req.content.decode(DeviceNameRequest.self)
         return try await DeviceNameController.apply(req: req, displayName: body.displayName)
+    }
+
+    @Sendable
+    func getSecureAddress(req: Request) async throws -> SecureAddressController.StatusResponse {
+        if try await setupFinished(req: req) {
+            throw Abort(.notFound)
+        }
+        return try await SecureAddressController.load(req: req)
+    }
+
+    @Sendable
+    func turnOnTailscale(req: Request) async throws -> SecureAddressController.TailscaleResponse {
+        if try await setupFinished(req: req) {
+            throw Abort(.notFound)
+        }
+        return try await SecureAddressController.turnOnTailscale(req: req)
+    }
+
+    struct MoveCodeResponse: Content {
+        let code: String
+    }
+
+    /// Carries the person over to their new address without a trip back to the Device.
+    @Sendable
+    func issueMoveCode(req: Request) async throws -> MoveCodeResponse {
+        if try await setupFinished(req: req) {
+            throw Abort(.notFound)
+        }
+        let user = try await req.db.write { db in
+            try User.fetchProvisionedAdmin(db) ?? User.ensureSetupAdmin(db)
+        }
+        let code = try await SignInCodeService.issueMoveCode(userId: user.id, port: Config.port, db: req.db)
+        return MoveCodeResponse(code: code)
     }
 
     @Sendable

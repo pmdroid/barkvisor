@@ -114,6 +114,10 @@ struct PasskeyServiceTests {
         )
         #expect(stored.name == "Laptop")
         #expect(stored.lastUsedAt == nil)
+        #expect(
+            try await db.read { try RemoteAccessSettings.loadSecureUrl(from: $0) }
+                == RemoteAccessSettings.secureUrl(fromOrigin: origin),
+        )
 
         let after = try await PasskeyService.list(userId: "user-1", db: db)
         #expect(after.count == 1)
@@ -163,6 +167,20 @@ struct PasskeyServiceTests {
             )
         }
         #expect(replay?.httpStatus == 400)
+    }
+
+    @Test(arguments: [
+        ("https://bark.example.com", "https://bark.example.com"),
+        ("https://Studio.tail1234.ts.net:443", "https://studio.tail1234.ts.net"),
+        ("https://studio.tail1234.ts.net:8443", "https://studio.tail1234.ts.net:8443"),
+        ("http://localhost:7777", nil),
+        ("https://localhost", nil),
+        ("http://bark.example.com", nil),
+    ])
+    func `an address is saved only when other computers can use a passkey there`(
+        origin: String, saved: String?,
+    ) {
+        #expect(RemoteAccessSettings.secureUrl(fromOrigin: origin) == saved)
     }
 
     @Test func `bad origin is rejected`() async throws {

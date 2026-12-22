@@ -7,12 +7,15 @@ import { createPasskey } from '../utils/webauthn'
 export const usePasskeyStore = defineStore('passkeys', () => {
   const keys = ref<PasskeyCredential[]>([])
   const loading = ref(false)
+  /** False until the list came back once, so an empty list means there are none. */
+  const loaded = ref(false)
 
   async function fetchAll() {
     loading.value = true
     try {
       const { data } = await api.get<PasskeyCredential[]>('/auth/passkeys')
       keys.value = data
+      loaded.value = true
     } finally {
       loading.value = false
     }
@@ -38,5 +41,5 @@ export const usePasskeyStore = defineStore('passkeys', () => {
     keys.value = keys.value.filter((k) => k.id !== id)
   }
 
-  return { keys, loading, fetchAll, add, remove }
+  return { keys, loading, loaded, fetchAll, add, remove }
 })

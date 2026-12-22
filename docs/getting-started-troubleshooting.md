@@ -20,7 +20,7 @@ An API-only Device does not serve the web console. Open the console on another p
 
 ## Passkey or setup problems
 
-Use `localhost` when the browser is on the Device. For remote access, use an HTTPS hostname. Raw IP addresses, including `127.0.0.1`, cannot register a BarkVisor passkey.
+Use `localhost` when the browser is on the Device. For remote access, use an HTTPS hostname; [setup and Settings → Passkeys](getting-started-first-launch.md#choose-a-secure-address) help you get one. Raw IP addresses, including `127.0.0.1`, cannot register a BarkVisor passkey.
 
 A passkey is tied to a hostname. If you registered it on `localhost`, return through `localhost`; switching to a LAN name or Tailscale name does not move that credential.
 

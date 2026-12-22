@@ -16,6 +16,7 @@ import { useSSHKeyStore } from '../stores/sshKeys'
 import { usePasskeyStore } from '../stores/passkeys'
 import { isPasskeyAvailable, passkeyBlock } from '../utils/webauthn'
 import PasskeyBlocked from '../components/PasskeyBlocked.vue'
+import SecureAddressChooser from '../components/SecureAddressChooser.vue'
 import {
   advertisedHostForOffer,
   CUSTOM_ADVERTISED_HOST,
@@ -1175,7 +1176,12 @@ onUnmounted(() => {
   />
 
   <div v-if="tab === 'passkeys'">
-    <PasskeyBlocked v-if="passkeyBlocked" :block="passkeyBlocked" />
+    <SecureAddressChooser
+      v-if="passkeyBlocked?.kind === 'address'"
+      source="system"
+      style="max-width:560px;margin-bottom:24px"
+    />
+    <PasskeyBlocked v-else-if="passkeyBlocked" :block="passkeyBlocked" />
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;gap:12px">
       <p style="color:var(--text-secondary);font-size:13px;margin:0">
         Passkeys sign you in to this Home. They stay on this user.

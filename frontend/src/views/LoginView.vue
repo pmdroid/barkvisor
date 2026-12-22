@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import { apiErrorMessage } from '../api/errors'
-import { ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { getSetupStatus } from '../api/setup'
 import { useAuthStore } from '../stores/auth'
 import AppButton from '../components/ui/AppButton.vue'
 import FormError from '../components/ui/FormError.vue'
-import { isPasskeyAvailable, passkeyBlock } from '../utils/webauthn'
+import { isLoopbackHostname, takeMoveCode, tunnelCommand } from '../utils/secureAddress'
+import { isPasskeyAvailable, passkeyBlock, servePort } from '../utils/webauthn'
+import CommandLine from '../components/CommandLine.vue'
 import PasskeyBlocked from '../components/PasskeyBlocked.vue'
 import SignInCodeForm from '../components/SignInCodeForm.vue'
+import { DEVICE_LABEL } from '../utils/terminology'
 
 const auth = useAuthStore()
 const router = useRouter()
@@ -15,7 +19,33 @@ const error = ref('')
 const passkeyLoading = ref(false)
 const showPasskey = isPasskeyAvailable()
 const blocked = passkeyBlock()
-const useCode = ref(false)
+const addressBlocked = blocked?.kind === 'address'
+const useCode = ref(addressBlocked)
+const secureUrl = ref('')
+const port = Number(servePort(window))
+const localUrl = `http://localhost:${port}`
+const onDevice = isLoopbackHostname(window.location.hostname)
+const tunnel = computed(() => tunnelCommand(window.location.hostname, port))
+
+onMounted(async () => {
+  const code = takeMoveCode(window.location, window.history)
+  if (code) {
+    try {
+      await auth.loginWithCode(code)
+      router.replace('/settings?tab=passkeys')
+      return
+    } catch {
+      error.value = 'The code that brought you here is too old. Enter a new one.'
+      useCode.value = true
+    }
+  }
+  if (!addressBlocked) return
+  try {
+    secureUrl.value = (await getSetupStatus()).secureUrl || ''
+  } catch {
+    // The code form below works without it.
+  }
+})
 
 async function signInWithPasskey() {
   error.value = ''
@@ -64,12 +94,25 @@ async function signInWithPasskey() {
           loading-text="Waiting for passkey..."
           @click="signInWithPasskey"
         >Sign in with passkey</AppButton>
-        <PasskeyBlocked v-else-if="blocked" :block="blocked" />
+        <PasskeyBlocked v-else-if="blocked && !addressBlocked" :block="blocked" />
+        <p v-else-if="onDevice" class="login-note">
+          Your passkey works at <a :href="localUrl">{{ localUrl }}</a>, not at this address.
+        </p>
+        <p v-else-if="secureUrl" class="login-note">
+          Your passkey works at <a :href="secureUrl">{{ secureUrl }}</a>, not at this address.
+        </p>
         <div class="login-code">
           <SignInCodeForm v-if="useCode" @signed-in="router.push('/vms')" />
           <button v-else type="button" class="login-code-link" @click="useCode = true">
             Use a one-time code instead
           </button>
+          <div v-if="addressBlocked && !onDevice && !secureUrl" class="login-tunnel">
+            <p class="login-note">
+              If you added your passkey on the {{ DEVICE_LABEL }} itself, run this on your computer and open
+              <a :href="localUrl">{{ localUrl }}</a>:
+            </p>
+            <CommandLine :command="tunnel" />
+          </div>
         </div>
       </div>
       <div class="login-foot">Made with ❤️ in SF</div>
@@ -151,6 +194,22 @@ async function signInWithPasskey() {
   margin-top: 4px;
 }
 
+
+.login-note {
+  margin: 0 0 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+.login-note a {
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+.login-tunnel {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
 .login-code {
   margin-top: 16px;
 }

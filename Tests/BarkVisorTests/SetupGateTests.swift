@@ -112,7 +112,7 @@ struct SetupGateTests {
 
     @Test func `another computer needs a code for every step`() async throws {
         try await withFixture { fixture in
-            #expect(fixture.gatedRoutes.count >= 15)
+            #expect(fixture.gatedRoutes.count >= 18)
             for route in fixture.gatedRoutes {
                 let response = try await fixture.send(route.method, route.path, from: "192.168.1.30")
                 #expect(response.status == .forbidden, "\(route.method) \(route.path)")
@@ -222,6 +222,76 @@ struct SetupGateTests {
                 .GET, "/api/setup/library", from: "127.0.0.1", token: token,
             )
             #expect(signedIn.status == .ok)
+        }
+    }
+
+    @Test func `setup can move to another address with a code of its own`() async throws {
+        try await withFixture { fixture in
+            fixture.app.tailscaleServe = TailscaleServe(port: 7_777, executable: nil)
+            let shown = try await fixture.send(.GET, "/api/setup/secure-address", from: "127.0.0.1")
+            #expect(shown.status == .ok)
+            let choices = try shown.content.decode(SecureAddressController.StatusResponse.self)
+            #expect(choices.secureUrl == nil && !choices.tailscale.installed)
+            let refused = try await fixture.send(
+                .POST, "/api/setup/secure-address/tailscale", from: "127.0.0.1",
+            )
+            #expect(refused.status == .badRequest)
+
+            let moved = try await fixture.send(.POST, "/api/setup/secure-address/code", from: "127.0.0.1")
+            let code = try moved.content.decode(SetupController.MoveCodeResponse.self).code
+            let redeemed = try await fixture.send(
+                .POST, "/api/auth/login-offers/redeem", from: "100.80.1.9", json: #"{"code":"\#(code)"}"#,
+            )
+            let token = try redeemed.content.decode(LoginResponse.self).token
+            #expect(try await fixture.access(from: "100.80.1.9", token: token) == .open)
+        }
+    }
+
+    @Test func `status names the server and the saved address`() async throws {
+        try await withFixture { fixture in
+            func status() async throws -> SetupController.StatusResponse {
+                try await fixture.send(.GET, "/api/setup/status", from: "192.168.1.30")
+                    .content.decode(SetupController.StatusResponse.self)
+            }
+            let before = try await status()
+            #expect(before.secureUrl == nil)
+            try await fixture.pool.write { db in
+                try RemoteAccessSettings.rememberSecureUrl(origin: "https://bark.example.com", db: db)
+            }
+            let after = try await status()
+            #expect(after.secureUrl == "https://bark.example.com")
+            #expect(after.instance == before.instance && !after.instance.isEmpty)
+        }
+    }
+
+    @Test func `setup finishes without a passkey only when asked to`() async throws {
+        try await withFixture { fixture in
+            let library = FileManager.default.temporaryDirectory.path
+            try await fixture.pool.write { db in
+                try AppSetting(key: LibrarySettings.imageDirectoryKey, value: library).save(db)
+            }
+            func complete(_ json: String?) async throws -> Response {
+                try await fixture.send(.POST, "/api/setup/complete", from: "127.0.0.1", json: json)
+            }
+            #expect(try await complete(nil).status == .badRequest)
+            #expect(try await complete(#"{"withoutPasskey":false}"#).status == .badRequest)
+            #expect(try await fixture.pool.read { try !User.hasProvisionedAdmin($0) })
+
+            let done = try await complete(#"{"withoutPasskey":true}"#)
+            #expect(done.status == .ok)
+            let token = try #require(done.content.decode(SetupController.CompleteResponse.self).token)
+            #expect(try await fixture.access(from: "192.168.1.30", token: token) == .open)
+            #expect(try await fixture.access(from: "127.0.0.1") == .signin)
+
+            // A restart still knows that setup is finished.
+            #expect(SetupMiddleware(dbPool: fixture.pool).isSetupComplete)
+            let issued = try await SignInCodeService.issue(
+                db: fixture.pool, port: 7_777, joinedHome: false, interfaces: [],
+            )
+            #expect(issued.setupFinished)
+            let admin = try await fixture.pool.read { try User.fetchProvisionedAdmin($0) }
+            #expect(admin?.username == "admin")
+            #expect(try await complete(#"{"withoutPasskey":true}"#).status == .forbidden)
         }
     }
 

@@ -7,6 +7,8 @@ import AppButton from '../components/ui/AppButton.vue'
 import { useDevicesStore } from '../stores/devices'
 import { useDeviceScopeStore } from '../stores/deviceScope'
 import { useDeviceWorkloadsStore, type HomeWorkloadRow } from '../stores/deviceWorkloads'
+import { useAuthStore } from '../stores/auth'
+import { usePasskeyStore } from '../stores/passkeys'
 import { useVMStore } from '../stores/vms'
 import {
   DASHBOARD_FEED_MODULES,
@@ -112,9 +114,14 @@ const sideModules = computed(() =>
   layout.value.filter((row) => row.on && (DASHBOARD_SIDE_MODULES as readonly string[]).includes(row.id)),
 )
 
+const auth = useAuthStore()
+const passkeys = usePasskeyStore()
+/** Someone who finished setup without a passkey needs a new code for each sign-in. */
+const needsPasskey = computed(() => !auth.bypassed && passkeys.loaded && passkeys.keys.length === 0)
+
 const showAttention = computed(() =>
   isModuleOn(layout.value, 'attention')
-  && (failedRows.value.length > 0 || unreachableDevices.value.length > 0 || doctorDevices.value.length > 0),
+  && (needsPasskey.value || failedRows.value.length > 0 || unreachableDevices.value.length > 0 || doctorDevices.value.length > 0),
 )
 
 function persist(next: DashboardModule[]) {
@@ -250,6 +257,7 @@ function onKey(event: KeyboardEvent) {
 onMounted(() => {
   window.addEventListener('keydown', onKey)
   void refreshHomeWorkloads()
+  if (!auth.bypassed) passkeys.fetchAll().catch(() => {})
   pollTimer = window.setInterval(() => {
     void refreshHomeWorkloads()
   }, 5000)
@@ -272,6 +280,13 @@ onUnmounted(() => {
     </div>
     <div class="ops-body triage">
       <div v-if="showAttention" class="incidents">
+        <div v-if="needsPasskey" class="incident warn">
+          <span class="pill stopped">Sign-in</span>
+          <strong>Add a passkey</strong>
+          <span>Without one, you need a new one-time code each time you sign in.</span>
+          <span class="spacer"></span>
+          <AppButton @click="router.push('/settings?tab=passkeys')">Add passkey</AppButton>
+        </div>
         <div v-for="row in failedRows" :key="'fail-' + row.vm.id" class="incident">
           <span class="pill failed">Failed</span>
           <strong>{{ row.vm.name }}</strong>

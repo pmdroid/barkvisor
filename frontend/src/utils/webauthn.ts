@@ -37,11 +37,13 @@ export type PasskeyWindow = {
 }
 
 export type PasskeyBlock = {
+  /** An address can be changed; a browser without passkeys can't be helped by another address. */
+  kind: 'address' | 'browser'
   reason: string
   fix: string
 }
 
-function servePort(win: PasskeyWindow): string {
+export function servePort(win: PasskeyWindow): string {
   const port = win.location.port
   if (port && port !== '80' && port !== '443') return port
   return '7777'
@@ -52,6 +54,7 @@ export function passkeyBlock(
 ): PasskeyBlock | null {
   if (!win) {
     return {
+      kind: 'browser',
       reason: 'Passkeys need a browser.',
       fix: 'Open this page in Chrome, Safari, or Firefox.',
     }
@@ -61,6 +64,7 @@ export function passkeyBlock(
   const local = `http://localhost:${port}`
   if (isIPHostname(host)) {
     return {
+      kind: 'address',
       reason: `This page is ${host} — a raw IP. Passkeys need a hostname.`,
       fix: `On this Device open ${local}. Off-LAN use MagicDNS over https, not a 100.x address.\ntailscale serve --bg ${port}\nThen https://<magicdns>`,
     }
@@ -68,17 +72,20 @@ export function passkeyBlock(
   if (!win.isSecureContext) {
     if (host.endsWith('.ts.net') || host.endsWith('.tailscale.net')) {
       return {
+        kind: 'address',
         reason: `http://${host} is not https. Passkeys will not run here.`,
         fix: `On this Device run:\ntailscale serve --bg ${port}\nThen open https://${host}`,
       }
     }
     return {
+      kind: 'address',
       reason: 'This page is not https or localhost. Passkeys will not run here.',
       fix: `On this Device open ${local}, or put HTTPS in front:\ntailscale serve --bg ${port}\nThen https://${host}`,
     }
   }
   if (typeof win.PublicKeyCredential === 'undefined') {
     return {
+      kind: 'browser',
       reason: 'This browser cannot create passkeys.',
       fix: 'Use current Chrome, Safari, or Firefox.',
     }

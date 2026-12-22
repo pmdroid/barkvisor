@@ -47,6 +47,7 @@ public enum SignInCodeService {
                 finished: User.hasProvisionedAdmin(db)
                     && (joinedHome || LibrarySettings.hasExplicitDirectory(from: db)),
                 deviceUrl: RemoteAccessSettings.load(from: db).deviceUrl,
+                secureUrl: RemoteAccessSettings.loadSecureUrl(from: db),
             )
         }
         let hosts = PairingAddresses.advertisedIPv4(
@@ -61,11 +62,22 @@ public enum SignInCodeService {
         await AuditService.logSystem(action: "auth.sign_in_code.issue", db: db)
         return Issued(
             code: offer.code,
-            addresses: addresses(deviceUrl: found.deviceUrl, hosts: hosts, port: port),
+            addresses: addresses(
+                secureUrl: found.secureUrl, deviceUrl: found.deviceUrl, hosts: hosts, port: port,
+            ),
             setupFinished: found.finished,
             minutes: Int(ttl / 60),
             port: port,
         )
+    }
+
+    /// A code the browser uses right away at another address of this Device.
+    public static func issueMoveCode(userId: String, port: Int, db: DatabasePool) async throws -> String {
+        let offer = try await LoginOfferService.replaceOffer(
+            .init(userId: userId, advertisedHosts: [], port: port), host: "localhost", db: db,
+        )
+        await AuditService.logSystem(action: "auth.sign_in_code.issue", db: db)
+        return offer.code
     }
 
     /// Networks that exist only inside this Device, so another computer can't open their addresses.
@@ -75,11 +87,16 @@ public enum SignInCodeService {
             || (name.hasPrefix("bridge") && name.count == 9)
     }
 
-    static func addresses(deviceUrl: String?, hosts: [String], port: Int) -> [String] {
+    static func addresses(
+        secureUrl: String?,
+        deviceUrl: String?,
+        hosts: [String],
+        port: Int,
+    ) -> [String] {
         var seen = Set<String>()
         let saved = RemoteAccessSettings.formatDeviceURL(deviceUrl, port: port)
         let local = hosts.map { RemoteAccessSettings.formatDeviceURL($0, port: port) }
-        return ([saved] + local).filter { !$0.isEmpty && seen.insert($0).inserted }
+        return ([secureUrl ?? "", saved] + local).filter { !$0.isEmpty && seen.insert($0).inserted }
     }
 
     public static func renderText(_ issued: Issued) -> String {

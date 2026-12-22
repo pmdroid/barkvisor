@@ -117,7 +117,8 @@ router.beforeEach(async (to) => {
     useAuthStore().applyBypass(parseAuthMode(cachedAuthMode), cachedProxied)
     if (to.name === 'login' || to.name === 'setup') return { name: 'dashboard' }
   } else if (to.name === 'setup') {
-    return { name: 'login' }
+    // A code that moves someone to this address stays in the hash.
+    return { name: 'login', hash: to.hash }
   }
 
   if (to.name === 'login') return

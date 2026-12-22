@@ -1410,6 +1410,40 @@ paths:
         default:
           $ref: "#/components/responses/Error"
 
+  /api/system/secure-address:
+    get:
+      tags: [evolving]
+      operationId: getSecureAddress
+      x-barkvisor-stability: evolving
+      summary: Where passkeys work, and what Tailscale offers
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SecureAddress"
+        default:
+          $ref: "#/components/responses/Error"
+
+  /api/system/secure-address/tailscale:
+    post:
+      tags: [evolving]
+      operationId: turnOnTailscaleAddress
+      x-barkvisor-stability: evolving
+      summary: Open BarkVisor at this Device's Tailscale name over HTTPS
+      description: |
+        Runs `tailscale serve` on this Device. The answer holds the address, or
+        Tailscale's own page to allow HTTPS first, or a command for the person
+        to run when BarkVisor may not change Tailscale here.
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SecureAddressTailscale"
+        default:
+          $ref: "#/components/responses/Error"
+
   /api/setup/status:
     get:
       tags: [evolving]
@@ -1504,6 +1538,58 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/DeviceName"
+        default:
+          $ref: "#/components/responses/Error"
+
+  /api/setup/secure-address:
+    get:
+      tags: [evolving]
+      operationId: getSetupSecureAddress
+      security: [{}, { bearerAuth: [] }]
+      x-barkvisor-stability: evolving
+      summary: Where passkeys work, during first-run setup
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SecureAddress"
+        default:
+          $ref: "#/components/responses/Error"
+
+  /api/setup/secure-address/tailscale:
+    post:
+      tags: [evolving]
+      operationId: turnOnSetupTailscaleAddress
+      security: [{}, { bearerAuth: [] }]
+      x-barkvisor-stability: evolving
+      summary: Turn on the Tailscale address during first-run setup
+      description: |
+        Runs `tailscale serve` on this Device. The answer holds the address, or
+        Tailscale's own page to allow HTTPS first, or a command for the person
+        to run when BarkVisor may not change Tailscale here.
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SecureAddressTailscale"
+        default:
+          $ref: "#/components/responses/Error"
+
+  /api/setup/secure-address/code:
+    post:
+      tags: [evolving]
+      operationId: issueSetupMoveCode
+      security: [{}, { bearerAuth: [] }]
+      x-barkvisor-stability: evolving
+      summary: One-time code to go on with setup at another address
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SetupMoveCode"
         default:
           $ref: "#/components/responses/Error"
 
@@ -3012,7 +3098,7 @@ components:
 
     SetupStatus:
       type: object
-      required: [complete, joined, admin, authDisabled, authMode, proxied, access]
+      required: [complete, joined, admin, authDisabled, authMode, proxied, access, instance]
       properties:
         complete:
           type: boolean
@@ -3031,6 +3117,61 @@ components:
           type: string
           enum: [open, code, signin]
           description: What this browser needs before the next setup step.
+        instance:
+          type: string
+          description: |
+            Changes with every start. Compare it to tell whether another
+            address reaches this same server.
+        secureUrl:
+          type: string
+          nullable: true
+          description: The address the newest passkey was made at.
+
+    SecureAddress:
+      type: object
+      required: [port, tailscale]
+      properties:
+        secureUrl:
+          type: string
+          nullable: true
+        port:
+          type: integer
+        tailscale:
+          type: object
+          required: [installed, connected]
+          properties:
+            installed:
+              type: boolean
+            connected:
+              type: boolean
+            name:
+              type: string
+              nullable: true
+            url:
+              type: string
+              nullable: true
+              description: Set when Tailscale already serves BarkVisor over HTTPS.
+
+    SecureAddressTailscale:
+      type: object
+      description: Exactly one of the three is set.
+      properties:
+        url:
+          type: string
+          nullable: true
+        approveUrl:
+          type: string
+          nullable: true
+        command:
+          type: string
+          nullable: true
+
+    SetupMoveCode:
+      type: object
+      required: [code]
+      properties:
+        code:
+          type: string
 
     RefreshRequest:
       type: object
