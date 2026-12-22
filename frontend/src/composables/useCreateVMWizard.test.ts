@@ -145,6 +145,53 @@ describe('useCreateVMWizard (magazine)', () => {
     expect(wizard.currentStepLabel.value).toBe('Gallery')
   })
 
+  test('an empty gallery syncs the built-in lists and then shows their templates', async () => {
+    let synced = false
+    const posts: string[] = []
+    api.get = mock((url: string) => {
+      if (url === '/repositories') {
+        return Promise.resolve({
+          data: [
+            { id: 'official', name: 'Templates', url: 'x', isBuiltIn: true, repoType: 'templates' },
+            { id: 'apps', name: 'Apps', url: 'x', isBuiltIn: true, repoType: 'apps' },
+            { id: 'mine', name: 'Mine', url: 'x', isBuiltIn: false, repoType: 'templates' },
+          ],
+        })
+      }
+      if (url.includes('/tasks/')) {
+        synced = true
+        return Promise.resolve({ data: { taskID: 'repo-sync', status: 'completed' } })
+      }
+      if (url.endsWith('/templates')) {
+        return Promise.resolve({ data: synced ? [{ id: 't', slug: 'ubuntu', name: 'Ubuntu' }] : [] })
+      }
+      return Promise.resolve({ data: [] })
+    }) as typeof api.get
+    api.post = mock((url: string) => {
+      posts.push(url)
+      return Promise.resolve({ status: 202, data: { taskID: 'repo-sync' } })
+    }) as typeof api.post
+
+    const wizard = useCreateVMWizard(() => {})
+    expect(wizard.templatesLoading.value).toBe(true)
+    await wizard.loadMissingTemplates()
+
+    expect(posts).toHaveLength(1)
+    expect(posts[0]).toContain('/repositories/official/sync')
+    expect(wizard.galleryTemplates.value.map((row) => row.slug)).toEqual(['ubuntu'])
+    expect(wizard.templatesLoading.value).toBe(false)
+  })
+
+  test('a gallery that stays empty stops loading so it can offer another try', async () => {
+    api.get = mock((url: string) =>
+      url === '/repositories' ? Promise.reject(new Error('offline')) : Promise.resolve({ data: [] }),
+    ) as typeof api.get
+    const wizard = useCreateVMWizard(() => {})
+    await wizard.loadMissingTemplates()
+    expect(wizard.galleryTemplates.value).toEqual([])
+    expect(wizard.templatesLoading.value).toBe(false)
+  })
+
   test('template selection prefills name and shows hostname hint on configure', async () => {
     const library = useHomeLibraryStore()
     library.templates = [{

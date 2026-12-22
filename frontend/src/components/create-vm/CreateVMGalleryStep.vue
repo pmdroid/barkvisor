@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import type { HomeTemplate } from '../../stores/homeLibrary'
 import { templateIconPath, templateIconStyle } from '../../utils/templateIcons'
+import AppButton from '../ui/AppButton.vue'
 
 defineProps<{
   templates: HomeTemplate[]
+  loading: boolean
   selectedKind: string | null
   selectedTemplateSlug: string | null
 }>()
@@ -12,10 +14,21 @@ const emit = defineEmits<{
   selectTemplate: [template: HomeTemplate]
   selectWindows: []
   selectCustom: []
+  retry: []
 }>()
 </script>
 
 <template>
+  <div v-if="templates.length === 0" class="mag-empty" role="status">
+    <template v-if="loading">Loading the Linux systems…</template>
+    <template v-else>
+      <span>
+        The Linux systems could not be loaded. Check that this Device can reach the internet,
+        then try again.
+      </span>
+      <AppButton size="sm" @click="emit('retry')">Try again</AppButton>
+    </template>
+  </div>
   <div class="mag-shelf">
     <div
       v-for="template in templates"
@@ -63,6 +76,20 @@ const emit = defineEmits<{
 </template>
 
 <style scoped>
+.mag-empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 10px;
+  padding: 14px;
+  border: 1px solid var(--mag-line);
+  border-radius: 2px;
+  background: var(--mag-panel);
+  color: var(--mag-dim);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
 .mag-shelf {
   display: grid;
   grid-template-columns: repeat(3, 1fr);

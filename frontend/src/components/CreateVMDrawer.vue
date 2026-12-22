@@ -38,11 +38,13 @@ const blockedReason = computed(() => {
         <CreateVMGalleryStep
           v-if="wizard.currentStepLabel.value === 'Gallery'"
           :templates="wizard.galleryTemplates.value"
+          :loading="wizard.templatesLoading.value"
           :selected-kind="wizard.galleryKind.value"
           :selected-template-slug="wizard.selectedTemplateSlug.value"
           @select-template="wizard.selectGalleryTemplate"
           @select-windows="wizard.selectGalleryWindows"
           @select-custom="wizard.selectGalleryCustom"
+          @retry="wizard.loadMissingTemplates"
         />
 
         <CreateVMConfigureStep

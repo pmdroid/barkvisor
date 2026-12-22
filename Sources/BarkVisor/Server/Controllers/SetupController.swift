@@ -330,6 +330,11 @@ struct SetupController: RouteCollection {
     private static let syncState = SyncProgressState()
 
     final class SyncProgressState: @unchecked Sendable {
+        static let emptyListMessage = "BarkVisor could not load the list of systems. "
+            + "Check that this Device can reach the internet, then try again."
+        static let shippedListNote = "BarkVisor could not reach the online list, so it uses the one "
+            + "it came with. It looks for a newer list every day."
+
         private let lock = NSLock()
         private var _syncing = false
         private var _message = ""
@@ -337,6 +342,7 @@ struct SetupController: RouteCollection {
         private var _error: String?
         private var _imageCount = 0
         private var _templateCount = 0
+        private var _note: String?
 
         var status: RepoSyncStatus {
             lock.withLock {
@@ -347,6 +353,7 @@ struct SetupController: RouteCollection {
                     error: _error,
                     imageCount: _imageCount,
                     templateCount: _templateCount,
+                    note: _note,
                 )
             }
         }
@@ -356,18 +363,25 @@ struct SetupController: RouteCollection {
                 _syncing = true
                 _done = false
                 _error = nil
+                _note = nil
                 _message = "Starting..."
             }
         }
         func update(message: String) {
             lock.withLock { _message = message }
         }
-        func finish(images: Int, templates: Int) {
+        /// An empty list is a failure: without images and Templates there is nothing to create.
+        func finish(images: Int, templates: Int, usesShippedList: Bool) {
             lock.withLock {
                 _syncing = false
                 _done = true
                 _imageCount = images
                 _templateCount = templates
+                if images == 0 || templates == 0 {
+                    _error = Self.emptyListMessage
+                } else if usesShippedList {
+                    _note = Self.shippedListNote
+                }
             }
         }
         func fail(_ error: String) {
@@ -386,6 +400,8 @@ struct SetupController: RouteCollection {
         let error: String?
         let imageCount: Int
         let templateCount: Int
+        /// Something worth knowing about a sync that worked, in plain words.
+        let note: String?
     }
 
     @Sendable
@@ -412,7 +428,11 @@ struct SetupController: RouteCollection {
                 let templateCount = try await Seeder.syncBuiltInTemplates { message in
                     state.update(message: message)
                 }
-                state.finish(images: imageCount, templates: templateCount)
+                state.finish(
+                    images: imageCount,
+                    templates: templateCount,
+                    usesShippedList: Seeder.usesShippedCatalog(),
+                )
             } catch {
                 state.fail(error.localizedDescription)
             }

@@ -313,6 +313,37 @@ struct SSRFProtectionTests {
             #expect(SSRFPinnedURLProtocol.httpClientsShutdown == 1)
         }
 
+        /// A catalog larger than one network read arrives in several pieces.
+        /// Linux FoundationNetworking keeps only the last `didLoad` for
+        /// `data(from:)`, so every piece has to reach the caller as one body.
+        @Test func `pinned body sent in pieces arrives whole`() async throws {
+            SSRFPinnedURLProtocol.resetTestHooks()
+            defer { SSRFPinnedURLProtocol.resetTestHooks() }
+
+            let images = (0 ..< 400).map { index in
+                """
+                {"slug":"linux-\(index)","name":"Linux \(index)","imageType":"cloud-image",\
+                "arch":"x86_64","downloadUrl":"https://example.com/linux-\(index).qcow2"}
+                """
+            }
+            let body = #"{"name":"pieces","version":1,"images":["# + images.joined(separator: ",") + "]}"
+            #expect(body.utf8.count > 40_000)
+            let server = try SSRFHopHTTPServer(pieces: 3) { _ in (200, [:], body) }
+            defer { server.stop() }
+
+            let host = "ssrf-pieces.test"
+            pinLoopback(host: host)
+            let start = try #require(URL(string: "http://\(host):\(server.port)/images.json"))
+            let session = SSRFGuard.urlSession(resourceTimeout: 5)
+            defer { session.invalidateAndCancel() }
+
+            let (data, _) = try await session.data(from: start)
+            await waitForHopShutdown()
+            #expect(data.count == body.utf8.count)
+            let catalog = try JSONDecoder().decode(RepoCatalog.self, from: data)
+            #expect(catalog.images.count == 400)
+        }
+
         @Test func `one HTTPClient across hops and shutdown once`() async throws {
             SSRFPinnedURLProtocol.resetTestHooks()
             defer { SSRFPinnedURLProtocol.resetTestHooks() }
@@ -619,9 +650,15 @@ private func pinLoopback(host: String) {
         private let fd: Int32
         private let lock = NSLock()
         private var hits = 0
+        private let pieces: Int
         private let handler: @Sendable (String) -> (Int, [String: String], String)
 
-        init(_ handler: @escaping @Sendable (String) -> (Int, [String: String], String)) throws {
+        /// `pieces` splits the body into that many writes with a pause between them.
+        init(
+            pieces: Int = 1,
+            _ handler: @escaping @Sendable (String) -> (Int, [String: String], String),
+        ) throws {
+            self.pieces = max(1, pieces)
             self.handler = handler
             let sock = socket(AF_INET, PlatformSocket.stream, 0)
             guard sock >= 0 else { throw BarkVisorError.badRequest("socket") }
@@ -689,8 +726,18 @@ private func pinLoopback(host: String) {
             for (key, value) in headers {
                 response += "\(key): \(value)\r\n"
             }
-            response += "\r\n\(body)"
+            response += "\r\n"
+            guard pieces > 1 else {
+                sendAll(client, Array((response + body).utf8))
+                return
+            }
             sendAll(client, Array(response.utf8))
+            let bytes = Array(body.utf8)
+            let size = (bytes.count + pieces - 1) / pieces
+            for start in stride(from: 0, to: bytes.count, by: size) {
+                sendAll(client, Array(bytes[start ..< min(start + size, bytes.count)]))
+                Thread.sleep(forTimeInterval: 0.05)
+            }
         }
     }
 

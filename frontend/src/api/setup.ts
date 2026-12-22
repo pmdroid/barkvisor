@@ -30,6 +30,8 @@ export interface RepoSyncStatus {
   error: string | null
   imageCount: number
   templateCount: number
+  /** Something worth knowing about a sync that worked, in plain words. */
+  note?: string | null
 }
 
 export async function getSetupStatus(): Promise<SetupStatus> {

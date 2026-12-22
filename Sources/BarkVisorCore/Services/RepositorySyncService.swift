@@ -208,11 +208,16 @@ public actor RepositorySyncService {
             if HomeCatalogOrigin.shouldFetchRemote(
                 url: repo.url, memberCatalogFetchDisabled: memberCatalogFetchDisabled,
             ) {
-                let data = try await fetchRemoteCatalog(repo: repo)
-                try await ingestCatalog(
-                    data, repositoryID: repositoryID, repoName: repo.name, repoType: repo.repoType,
-                    persistLastGood: true, distribute: true,
-                )
+                do {
+                    let data = try await fetchRemoteCatalog(repo: repo)
+                    try await ingestCatalog(
+                        data, repositoryID: repositoryID, repoName: repo.name, repoType: repo.repoType,
+                        persistLastGood: true, distribute: true,
+                    )
+                } catch {
+                    await fillFromBundledCatalogIfEmpty(repo)
+                    throw error
+                }
             } else {
                 guard let lastGood, let data = lastGood.load(repoType: repo.repoType), !data.isEmpty
                 else {
@@ -226,6 +231,41 @@ public actor RepositorySyncService {
         } catch {
             await rememberFailure(error, repositoryID: repositoryID)
             throw error
+        }
+    }
+
+    /// Gives an empty built-in catalog the list shipped with this build. The failed sync
+    /// is still reported and `lastSyncedAt` stays empty, so nothing claims to be up to date.
+    private func fillFromBundledCatalogIfEmpty(_ repo: ImageRepository) async {
+        guard repo.isBuiltIn, HomeCatalogOrigin.isGitHubBuiltIn(repo.url),
+              let data = BundledHomeCatalog.data(repoType: repo.repoType)
+        else { return }
+        do {
+            let isEmpty = try await dbPool.read { db in
+                let images = try RepositoryImage
+                    .filter(Column("repositoryId") == repo.id).fetchCount(db)
+                let templates = try VMTemplate
+                    .filter(Column("isBuiltIn") == true)
+                    .filter(Column("repositoryId") == repo.id || Column("repositoryId") == nil)
+                    .fetchCount(db)
+                return (repo.repoType == "images" ? images : templates) == 0
+            }
+            guard isEmpty else { return }
+            try await ingestCatalog(
+                data, repositoryID: repo.id, repoName: repo.name, repoType: repo.repoType,
+                persistLastGood: false, distribute: false,
+            )
+            try await dbPool.write { db in
+                try db.execute(
+                    sql: "UPDATE image_repositories SET lastSyncedAt = NULL WHERE id = ?",
+                    arguments: [repo.id],
+                )
+            }
+            Log.sync.info("Filled '\(repo.name)' from the list shipped with BarkVisor")
+        } catch {
+            Log.sync.error(
+                "Could not use the shipped list for '\(repo.name)': \(error.localizedDescription)",
+            )
         }
     }
 
