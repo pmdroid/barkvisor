@@ -1194,6 +1194,12 @@ export type HostBridgePendingCommit = {
   createdBridge?: boolean
 }
 
+export type HostNetworkUndoFailure = {
+  target: string
+  error: string
+  cleanup: string[]
+}
+
 export type HostBridgeReadiness = {
   helperPath: string | null
   helperSetuid: boolean
@@ -1205,6 +1211,7 @@ export type HostBridgeReadiness = {
   ready: boolean
   remediations?: HostBridgeRemediation[]
   pendingCommit?: HostBridgePendingCommit | null
+  undoFailures?: HostNetworkUndoFailure[] | null
 }
 
 /** Alias: capabilities for the host running this BarkVisor process. */

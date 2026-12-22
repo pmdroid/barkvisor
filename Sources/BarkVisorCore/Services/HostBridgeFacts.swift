@@ -109,7 +109,8 @@ public struct HostBridgeFacts: Sendable, Equatable {
     public var remediations: [HostBridgeRemediation]
 
     public var readiness: HostBridgeReadiness {
-        HostBridgeReadiness(
+        let undoFailures = HostNetworkUndoFailures.shared.current
+        return HostBridgeReadiness(
             helperPath: helperPath,
             helperSetuid: helperSetuid,
             suggestedBridge: suggestedBridge,
@@ -120,6 +121,7 @@ public struct HostBridgeFacts: Sendable, Equatable {
             ready: ready,
             remediations: remediations,
             pendingCommit: HostNetworkPendingCommitService.activePending()?.publicInfo,
+            undoFailures: undoFailures.isEmpty ? nil : undoFailures,
         )
     }
 }

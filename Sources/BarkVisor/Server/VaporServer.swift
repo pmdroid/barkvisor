@@ -494,7 +494,6 @@ public final class VaporServer: @unchecked Sendable {
             BackupService.performBackup(pool: pool)
         }
         await BridgeSyncService.syncOnce(db: pool)
-        await HostNetworkPendingReaper.expire(db: pool)
         do {
             try await ImageService.failInterruptedDownloads(db: pool)
         } catch {
@@ -564,6 +563,8 @@ public final class VaporServer: @unchecked Sendable {
                 await BridgeSyncService.syncOnce(db: pool)
             }
         }
+        // Never awaited before the server listens: undoing a network change can fail or
+        // hang, and the console is where the person finds out.
         await backgroundTasks.schedulePeriodicTask(
             id: "host-network-pending",
             interval: 2 * 1_000_000_000,

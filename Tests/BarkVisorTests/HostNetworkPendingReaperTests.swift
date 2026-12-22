@@ -547,6 +547,92 @@ struct HostNetworkPendingReaperTests {
         )
     }
 
+    @Test func `a failed undo is kept for the console and not tried again at once`() async throws {
+        let (data, pool) = try expiredChange(on: "br-fails")
+        defer { try? FileManager.default.removeItem(at: data) }
+        let failures = HostNetworkUndoFailures()
+        let recorder = RevertRecorder()
+        let options = HostNetworkReapOptions(failures: failures) { pending, attached in
+            try recorder.record(pending, attached)
+            throw BarkVisorError.timeout("netplan apply failed")
+        }
+
+        for _ in 0 ..< 3 {
+            await HostNetworkPendingReaper.expire(db: pool, dataDir: data, options: options)
+        }
+
+        #expect(recorder.targets == ["br-fails"])
+        #expect(failures.current.map(\.target) == ["br-fails"])
+        #expect(failures.current.first?.error.contains("netplan apply failed") == true)
+        #expect(!failures.shouldTry("br-fails"))
+        #expect(failures.shouldTry(
+            "br-fails", now: Date().addingTimeInterval(HostNetworkUndoFailures.retryDelay + 1),
+        ))
+
+        // Cleaned up by hand: nothing is left to undo, so the console stops reporting it.
+        try FileManager.default.removeItem(
+            atPath: HostNetworkPendingCommitService.linuxPendingPath(bridge: "br-fails", dataDir: data),
+        )
+        await HostNetworkPendingReaper.expire(db: pool, dataDir: data, options: options)
+        #expect(failures.current.isEmpty)
+    }
+
+    @Test func `a stuck undo is reported while it is still running`() async throws {
+        let (data, pool) = try expiredChange(on: "br-stuck")
+        defer { try? FileManager.default.removeItem(at: data) }
+        let failures = HostNetworkUndoFailures()
+        let release = DispatchSemaphore(value: 0)
+        let options = HostNetworkReapOptions(failures: failures, timeLimit: .milliseconds(20)) { _, _ in
+            release.wait()
+        }
+
+        let reap = Task { await HostNetworkPendingReaper.expire(db: pool, dataDir: data, options: options) }
+        for _ in 0 ..< 500 where failures.current.isEmpty {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(failures.current.first?.error.contains("has not finished") == true)
+
+        release.signal()
+        await reap.value
+        #expect(failures.current.isEmpty)
+    }
+
+    #if os(Linux)
+        @Test func `cleanup removes only files the change created`() throws {
+            let data = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: data) }
+            let existing = data.appendingPathComponent("00-installer.yaml")
+            let created = data.appendingPathComponent("90-bridge.yaml")
+            try "network: {}".write(to: existing, atomically: true, encoding: .utf8)
+            _ = try HostNetworkRecovery.begin(
+                operationId: "op-cleanup",
+                generation: 1,
+                target: "br0",
+                snapshot: HostNetworkRecovery.capture(paths: [existing.path, created.path]),
+                deadline: Date().addingTimeInterval(-5),
+                dataDir: data,
+            )
+            #expect(HostNetworkPendingReaper.cleanupCommands(target: "br0", dataDir: data).isEmpty)
+
+            try "network: {bridges: {}}".write(to: created, atomically: true, encoding: .utf8)
+            #expect(HostNetworkPendingReaper.cleanupCommands(target: "br0", dataDir: data)
+                == ["sudo rm \(created.path)", "sudo networkctl reload"])
+        }
+    #endif
+
+    private func expiredChange(on target: String) throws -> (URL, DatabasePool) {
+        let data = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
+        try HostNetworkPendingCommitService.write(
+            HostNetworkPendingCommit(
+                target: target, commitDeadline: Date().addingTimeInterval(-5), rollbackSeconds: 60,
+            ),
+            to: HostNetworkPendingCommitService.linuxPendingPath(bridge: target, dataDir: data),
+        )
+        return try (data, tempPool())
+    }
+
     /// Records which targets the reaper decided to revert, across threads.
     private final class RevertRecorder: @unchecked Sendable {
         private let lock = NSLock()
