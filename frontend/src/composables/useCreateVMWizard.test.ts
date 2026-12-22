@@ -331,6 +331,16 @@ function macSelf() {
 let healthDevices: ReturnType<typeof macSelf>[] = [macSelf()]
 let catalogTemplates: HomeTemplate[] = []
 let catalogImages: Image[] = []
+let hostLimits = { hostCpuCount: 10, maxMemoryMB: 32768 }
+
+function setHostLimits(hostCpuCount: number, maxMemoryMB: number) {
+  hostLimits = { hostCpuCount, maxMemoryMB }
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify({ hostArch: 'arm64', guestTypes: [], ...hostLimits }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })) as unknown as typeof fetch
+}
 
 function patchSelfDevice() {
   healthDevices = [macSelf()]
@@ -344,10 +354,11 @@ describe('useCreateVMWizard magazine flows', () => {
     healthDevices = [macSelf()]
     catalogTemplates = []
     catalogImages = []
+    hostLimits = { hostCpuCount: 10, maxMemoryMB: 32768 }
     api.get = mock((url: string) => {
       if (url === '/system/capabilities' || url.endsWith('/system/capabilities')) {
         return Promise.resolve({
-          data: { hostArch: 'arm64', hostCpuCount: 10, maxMemoryMB: 32768 },
+          data: { hostArch: 'arm64', ...hostLimits },
         })
       }
       if (url.includes('/home/devices/health')) {
@@ -490,6 +501,106 @@ describe('useCreateVMWizard magazine flows', () => {
     wizard.applySizeFromPresetId('large')
     expect(wizard.cpuCount.value).toBe(8)
     expect(wizard.memoryMB.value).toBe(16384)
+  })
+
+  function lastPostBody(suffix: string): Record<string, unknown> {
+    const calls = (api.post as ReturnType<typeof mock>).mock.calls.filter((call) =>
+      String(call[0]).endsWith(suffix),
+    )
+    return calls[calls.length - 1]?.[1] as Record<string, unknown>
+  }
+
+  function isoImage(): Image {
+    return readyImage({ id: 'img-iso', name: 'Installer', arch: 'arm64', imageType: 'iso' })
+  }
+
+  const openings: Array<{
+    name: string
+    expected: { cpu: number; memGB: number; diskGB: number }
+    open: (wizard: ReturnType<typeof useCreateVMWizard>) => void
+    pinImage: boolean
+    path: string
+  }> = [
+    {
+      name: 'a Template',
+      expected: { cpu: 2, memGB: 2, diskGB: 16 },
+      open: (wizard) => wizard.selectGalleryTemplate(ubuntuTemplate()),
+      pinImage: false,
+      path: '/templates/deploy',
+    },
+    {
+      name: 'Windows',
+      expected: { cpu: 4, memGB: 8, diskGB: 64 },
+      open: (wizard) => wizard.selectGalleryWindows(),
+      pinImage: true,
+      path: '/vms',
+    },
+    {
+      name: 'your own image',
+      expected: { cpu: 4, memGB: 8, diskGB: 64 },
+      open: (wizard) => wizard.selectGalleryCustom(),
+      pinImage: true,
+      path: '/vms',
+    },
+  ]
+
+  for (const opening of openings) {
+    test(`${opening.name}: nothing changed creates the size that is shown`, async () => {
+      const library = useHomeLibraryStore()
+      catalogTemplates = [ubuntuTemplate()]
+      catalogImages = [isoImage()]
+      library.templates = catalogTemplates
+      const wizard = useCreateVMWizard(() => {})
+      opening.open(wizard)
+      await waitReady(wizard)
+      await waitUntil(() => wizard.hostCpuCount.value === 10)
+      if (opening.pinImage) wizard.selectedImageId.value = homeImageKey(isoImage())
+      await nextTick()
+
+      const shown = wizard.sizePresets.value.find((p) => p.id === wizard.activePresetId.value)
+      expect(shown).toMatchObject({
+        cpu: opening.expected.cpu,
+        memGB: opening.expected.memGB,
+        diskGB: opening.expected.diskGB,
+      })
+      expect(wizard.diskFollowsPreset.value).toBe(true)
+
+      wizard.goToDisk()
+      await waitReady(wizard)
+      await wizard.submit()
+      const body = lastPostBody(opening.path)
+      expect(body.cpuCount).toBe(opening.expected.cpu)
+      expect(body.memoryMB).toBe(opening.expected.memGB * 1024)
+      expect(JSON.stringify(body)).toContain(`"diskSizeGB":${opening.expected.diskGB}`)
+    })
+  }
+
+  test('a small Device lowers the picked size and the card says so', async () => {
+    setHostLimits(4, 8192)
+    const wizard = useCreateVMWizard(() => {})
+    wizard.selectGalleryCustom()
+    await waitReady(wizard)
+    await waitUntil(() => wizard.hostCpuCount.value === 4)
+    await nextTick()
+    expect(wizard.cpuCount.value).toBe(2)
+    expect(wizard.memoryMB.value).toBe(4096)
+    const shown = wizard.sizePresets.value.find((p) => p.id === wizard.activePresetId.value)
+    expect(shown).toMatchObject({ id: 'medium', cpu: 2, memGB: 4 })
+  })
+
+  test('cores changed by hand stay, and no size card claims them', async () => {
+    const wizard = useCreateVMWizard(() => {})
+    wizard.selectGalleryCustom()
+    wizard.cpuCount.value = 3
+    wizard.diskSizeGB.value = 100
+    await waitReady(wizard)
+    await waitUntil(() => wizard.hostCpuCount.value === 10)
+    await nextTick()
+    expect(wizard.cpuCount.value).toBe(3)
+    expect(wizard.memoryMB.value).toBe(8192)
+    expect(wizard.diskSizeGB.value).toBe(100)
+    expect(wizard.activePresetId.value).toBe('')
+    expect(wizard.diskFollowsPreset.value).toBe(false)
   })
 
   test('SSH-required template cannot leave configure without a key', async () => {
