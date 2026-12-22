@@ -680,6 +680,15 @@ function rowKey(row: HomeNetworkRow): string {
   return `${row.hostId}:${row.network.id}`
 }
 
+const undoFailures = computed(() =>
+  scopeRows(devicesStore.devices, deviceScope.selectedHostId).flatMap((device) =>
+    (readinessByHost.value[device.hostId]?.undoFailures ?? []).map((failure) => ({
+      ...failure,
+      key: `${device.hostId}:${failure.target}`,
+      label: deviceDisplayLabel(device),
+    }))),
+)
+
 type PendingBridge = { key: string; hostId: string; label: string; role: string }
 
 const pendingBridges = computed<PendingBridge[]>(() => {
@@ -1596,6 +1605,15 @@ async function doDeleteNetwork() {
     :class="{ 'net-vm-body': activeTab === 'vm' && (homeRows.length > 0 || pendingBridges.length > 0) }"
   >
 
+  <div v-for="failure in undoFailures" :key="failure.key" class="undo-failure" role="alert">
+    <strong>BarkVisor could not undo a network change on {{ failure.label }}</strong>
+    <p>Nobody kept the change to {{ failure.target }} in time, and undoing it failed: {{ failure.error }}. BarkVisor keeps trying.</p>
+    <template v-if="failure.cleanup.length">
+      <p>To clean up yourself, run this on the Device:</p>
+      <pre>{{ failure.cleanup.join('\n') }}</pre>
+    </template>
+  </div>
+
   <template v-if="activeTab === 'interfaces'">
     <p v-if="loadErrors.length" style="color:var(--red, #ef4444);font-size:13px;margin:0 0 12px">
       {{ loadErrors[0] }}
@@ -2029,6 +2047,21 @@ async function doDeleteNetwork() {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+.undo-failure {
+  flex-shrink: 0;
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--red);
+  border-radius: 8px;
+}
+.undo-failure p {
+  margin: 6px 0 0;
+}
+.undo-failure pre {
+  margin: 6px 0 0;
+  overflow-x: auto;
+  user-select: text;
 }
 .net-vm-split {
   flex: 1;

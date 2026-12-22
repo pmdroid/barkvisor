@@ -44,6 +44,8 @@ public struct HostBridgeReadiness: Codable, Sendable, Equatable {
     public var remediations: [HostBridgeRemediation]?
     /// Post-apply keep window; null when no pending host network commit.
     public var pendingCommit: HostNetworkPendingCommitInfo?
+    /// Changes nobody kept that BarkVisor could not undo; null when there are none.
+    public var undoFailures: [HostNetworkUndoFailure]?
 
     public init(
         helperPath: String?,
@@ -56,6 +58,7 @@ public struct HostBridgeReadiness: Codable, Sendable, Equatable {
         ready: Bool,
         remediations: [HostBridgeRemediation]? = nil,
         pendingCommit: HostNetworkPendingCommitInfo? = nil,
+        undoFailures: [HostNetworkUndoFailure]? = nil,
     ) {
         self.helperPath = helperPath
         self.helperSetuid = helperSetuid
@@ -67,6 +70,7 @@ public struct HostBridgeReadiness: Codable, Sendable, Equatable {
         self.ready = ready
         self.remediations = remediations
         self.pendingCommit = pendingCommit
+        self.undoFailures = undoFailures
     }
 }
 
