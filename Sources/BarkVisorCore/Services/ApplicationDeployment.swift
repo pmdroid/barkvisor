@@ -362,6 +362,14 @@ enum ApplicationDeployment {
             )
         case WorkloadOperationKind.vmStart:
             try await adoptVM(record: record, db: db, dataDir: dataDir)
+        // Must stay above the `vm.` prefix fallback, or a delete is probed for a live QEMU
+        // process instead of being resumed.
+        case WorkloadOperationKind.vmDelete:
+            try await VMDelete.recover(record: record, db: db, dataDir: dataDir)
+        // Same trap: without an explicit case a provision is probed for a live QEMU process
+        // (there is none) and the record is failed instead of the clone being resumed.
+        case WorkloadOperationKind.vmProvision:
+            try await VMProvision.recover(record: record, db: db)
         default:
             if record.kind.hasPrefix("vm.") {
                 try await adoptVM(record: record, db: db, dataDir: dataDir)
@@ -656,18 +664,34 @@ enum ApplicationDeployment {
             phase = "containers_stopped"
         }
         guard containersStopped(id: workloadID, project: project, dataDir: dataDir) else {
-            _ = try await WorkloadOperationStore.fail(
+            // `ps` cannot confirm the containers are gone, so they may still hold host
+            // ports. Throwing keeps the caller — notably VM delete — from dropping the
+            // workload row and its PortRegistry claims while that is true.
+            let message = "containers still running"
+            _ = try? await WorkloadOperationStore.fail(
                 db: db,
                 operationID: record.id,
                 attemptID: record.attemptID,
                 phase: "containers_stopped",
                 recoveryOutcome: ApplicationReadiness.outcomeCleanupIncomplete,
-                error: "containers still running",
+                error: message,
             )
-            return
+            throw BarkVisorError.conflict(message)
         }
         try await checkpoint(operation: record, db: db, phase: "before_file_cleanup")
-        try ComposeRuntime.down(id: workloadID, project: project, dataDir: dataDir)
+        do {
+            try ComposeRuntime.down(id: workloadID, project: project, dataDir: dataDir)
+        } catch {
+            _ = try? await WorkloadOperationStore.fail(
+                db: db,
+                operationID: record.id,
+                attemptID: record.attemptID,
+                phase: "before_file_cleanup",
+                recoveryOutcome: ApplicationReadiness.outcomeCleanupIncomplete,
+                error: error.localizedDescription,
+            )
+            throw error
+        }
         ComposeRuntime.removeProject(id: workloadID, dataDir: dataDir)
         guard try await WorkloadOperationStore.setPhase(
             db: db,
@@ -1131,5 +1155,91 @@ public enum VMAdoptionProbe {
 public enum WorkloadOperationRecovery {
     public static func resume(db: DatabasePool, dataDir: URL = Config.dataDir) async {
         await ApplicationDeployment.recoverOpen(db: db, dataDir: dataDir)
+        await releaseUnownedDeletingRows(db: db)
+        await releaseUnownedProvisioningRows(db: db)
+    }
+
+    /// A row still marked `deleting` with no open `vm.delete` record has no owner — the
+    /// operation that claimed it reached a terminal state or was never durable. Reset it to
+    /// `error` so the workload is startable and deletable again instead of wedged.
+    static func releaseUnownedDeletingRows(db: DatabasePool) async {
+        let stranded: [VM]
+        do {
+            stranded = try await db.read { db in
+                try VM.filter(Column("state") == "deleting").fetchAll(db)
+            }
+        } catch {
+            Log.vm.error("Failed to list deleting workloads: \(error.localizedDescription)")
+            return
+        }
+        for vm in stranded {
+            do {
+                let open = try await WorkloadOperationStore.openOperation(
+                    db: db, workloadID: vm.id, kind: WorkloadOperationKind.vmDelete,
+                )
+                guard open == nil else { continue }
+                try await db.write { db in
+                    try db.execute(
+                        sql: "UPDATE vms SET state = 'error', updatedAt = ? WHERE id = ?",
+                        arguments: [iso8601.string(from: Date()), vm.id],
+                    )
+                }
+                Log.vm.warning(
+                    "Released workload \(vm.id) left in deleting by a delete with no open operation",
+                    vm: vm.id,
+                )
+            } catch {
+                Log.vm.error(
+                    "Failed to release workload \(vm.id) from deleting: \(error.localizedDescription)",
+                    vm: vm.id,
+                )
+            }
+        }
+    }
+
+    /// A row still `provisioning` with no open `vm.provision` record and no template marker has
+    /// no owner: the operation that claimed it reached a terminal state, or the create was
+    /// interrupted between admitting the record and inserting the row. Reset it to `error` so
+    /// start and delete both work again instead of the row being stranded.
+    ///
+    /// A template deploy is exempt because its placeholder legitimately sits `provisioning` while
+    /// the image is still downloading — that is what the `pending_deploys` row means.
+    static func releaseUnownedProvisioningRows(db: DatabasePool) async {
+        let stranded: [VM]
+        do {
+            stranded = try await db.read { db in
+                try VM.filter(Column("state") == "provisioning").fetchAll(db)
+            }
+        } catch {
+            Log.vm.error("Failed to list provisioning workloads: \(error.localizedDescription)")
+            return
+        }
+        for vm in stranded where !vm.isApplication {
+            do {
+                let owned = try await WorkloadOperationStore.openOperation(
+                    db: db, workloadID: vm.id, kind: WorkloadOperationKind.vmProvision,
+                ) != nil
+                guard !owned else { continue }
+                let templatePending = try await db.read { db in
+                    try PendingDeploy.filter(PendingDeploy.Columns.vmId == vm.id).fetchOne(db) != nil
+                }
+                guard !templatePending else { continue }
+                try await db.write { db in
+                    try db.execute(
+                        sql: "UPDATE vms SET state = 'error', updatedAt = ? WHERE id = ?",
+                        arguments: [iso8601.string(from: Date()), vm.id],
+                    )
+                }
+                Log.vm.warning(
+                    "Released workload \(vm.id) left in provisioning by a clone with no open operation",
+                    vm: vm.id,
+                )
+            } catch {
+                Log.vm.error(
+                    "Failed to release workload \(vm.id) from provisioning: \(error.localizedDescription)",
+                    vm: vm.id,
+                )
+            }
+        }
     }
 }

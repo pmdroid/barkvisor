@@ -23,6 +23,46 @@ struct QEMUBuilderValidationTests {
         #expect(throws: (any Error).self) { try validateIPv4("") }
     }
 
+    @Test func `empty octets are invalid I pv 4`() {
+        for malformed in ["1..2.3.4", "1.2..4", ".1.2.3", "1.2.3.", "..1.2.3", "1.2.3.4.", "1.2.3.4."] {
+            #expect(throws: BarkVisorError.self, "\(malformed) should be rejected") {
+                try validateIPv4(malformed)
+            }
+        }
+    }
+
+    /// A row written before the write path was strict must fail at launch with a
+    /// message naming the network and the DNS field, so it is repairable instead
+    /// of surfacing as an opaque QEMU argument failure.
+    @Test func `legacy malformed DNS row fails launch with a repairable message`() throws {
+        for malformed in ["1..2.3.4", "1.2..4", ".1.2.3", "1.2.3."] {
+            let net = Network(
+                id: "nat-legacy", name: "Legacy NAT", mode: "nat",
+                bridge: nil, macAddress: nil, dnsServer: malformed,
+                autoCreated: false, isDefault: false,
+            )
+            let err = #expect(throws: BarkVisorError.self) {
+                _ = try QEMUBuilder.networkArgs(spec: netSpec(mode: "nat"), network: net)
+            }
+            let message = err?.errorDescription ?? ""
+            #expect(message.contains("Legacy NAT"), "message should name the network: \(message)")
+            #expect(message.contains("DNS"), "message should name the field: \(message)")
+            #expect(message.contains(malformed), "message should quote the bad value: \(message)")
+        }
+    }
+
+    @Test func `legacy malformed DNS row fails launch for isolated too`() throws {
+        let net = Network(
+            id: "iso-legacy", name: "Legacy Private", mode: "isolated",
+            bridge: nil, macAddress: nil, dnsServer: "1..2.3.4",
+            autoCreated: false, isDefault: false,
+        )
+        let err = #expect(throws: BarkVisorError.self) {
+            _ = try QEMUBuilder.networkArgs(spec: netSpec(mode: "isolated"), network: net)
+        }
+        #expect((err?.errorDescription ?? "").contains("Legacy Private"))
+    }
+
     // MARK: - Port Validation
 
     @Test func `valid port`() {
@@ -144,6 +184,53 @@ struct QEMUBuilderValidationTests {
         )
         let (args, _) = try QEMUBuilder.networkArgs(spec: spec, network: nil)
         #expect(args.contains { $0.contains("hostfwd=tcp:127.0.0.1:8080-:80") })
+    }
+
+    /// The direct-builder test above cannot catch a projection that drops
+    /// `host`: it hands the builder a spec that still holds the bind. This one
+    /// goes through the spec → column → spec path a real apply takes.
+    @Test func `hostfwd keeps the bind address after a spec apply round trip`() throws {
+        let submitted = netSpec(
+            mode: "nat",
+            forwards: [
+                WorkloadPortForward(hostPort: 8_080, guestPort: 80, proto: "tcp", host: "127.0.0.1"),
+                WorkloadPortForward(hostPort: 8_081, guestPort: 80, proto: "tcp"),
+            ],
+        )
+        // Persist through the apply adapter, then read back the way a start does.
+        var vm = VM(
+            id: "vm-bind",
+            name: "bind",
+            vmType: "linux-arm64",
+            state: "stopped",
+            cpuCount: min(2, max(1, PlatformHost.cpuCount)),
+            memoryMb: 512,
+            bootDiskId: "disk-bind",
+            networkId: nil,
+            cloudInitPath: nil,
+            description: nil,
+            bootOrder: "cd",
+            displayResolution: nil,
+            additionalDiskIds: nil,
+            uefi: true,
+            tpmEnabled: false,
+            macAddress: nil,
+            sharedPaths: nil,
+            portForwards: "[]",
+            autoCreated: false,
+            pendingChanges: false,
+            createdAt: "2026-01-01T00:00:00Z",
+            updatedAt: "2026-01-01T00:00:00Z",
+        )
+        try WorkloadSpecProjector.apply(submitted, to: &vm)
+        #expect(vm.portForwards?.contains("127.0.0.1") == true)
+
+        let (args, _) = try QEMUBuilder.networkArgs(
+            spec: WorkloadSpecProjector.fromVM(vm),
+            network: nil,
+        )
+        #expect(args.contains { $0.contains("hostfwd=tcp:127.0.0.1:8080-:80") })
+        #expect(args.contains { $0.contains("hostfwd=tcp::8081-:80") })
     }
 
     @Test func `guest DNS is not an upstream resolver`() throws {
