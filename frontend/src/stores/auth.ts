@@ -111,6 +111,18 @@ export const useAuthStore = defineStore('auth', () => {
     await applyLogin(data)
   }
 
+  /** The one-time code from `barkvisor sign-in-code`. */
+  async function loginWithCode(code: string) {
+    const { data } = await api.post<LoginSession>('/auth/login-offers/redeem', { code })
+    await applyLogin(data)
+  }
+
+  /** Setup hands out a session of its own when the first passkey is added and at the end. */
+  function adoptSetupToken(next: string) {
+    persistSession(next, refreshToken.value)
+    persistRole('admin')
+  }
+
   async function logout() {
     if (bypassed.value) return
     const access = token.value
@@ -139,6 +151,8 @@ export const useAuthStore = defineStore('auth', () => {
     isInference,
     login,
     loginWithPasskey,
+    loginWithCode,
+    adoptSetupToken,
     logout,
     fetchMe,
     applyBypass,

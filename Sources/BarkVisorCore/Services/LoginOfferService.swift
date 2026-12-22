@@ -35,8 +35,16 @@ public enum LoginOfferService {
         guard (1 ... 65_535).contains(input.port) else {
             throw BarkVisorError.badRequest("Invalid port")
         }
+        return try await replaceOffer(input, host: host, db: db)
+    }
+
+    /// Only one code is valid at a time, so a new one replaces the last.
+    static func replaceOffer(
+        _ input: IssueInput,
+        host: String,
+        db: DatabasePool,
+    ) async throws -> LoginOfferIssue {
         let code = PairingCode.generate()
-        let expires = input.now.addingTimeInterval(input.ttl)
         let record = LoginOfferRecord(
             id: UUID().uuidString,
             userId: input.userId,
@@ -45,7 +53,7 @@ public enum LoginOfferService {
             host: host,
             port: input.port,
             createdAt: iso8601.string(from: input.now),
-            expiresAt: iso8601.string(from: expires),
+            expiresAt: iso8601.string(from: input.now.addingTimeInterval(input.ttl)),
         )
         try await db.write { db in
             try LoginOfferRecord.deleteAll(db)

@@ -4,14 +4,16 @@ import GRDB
 import JWTKit
 import Vapor
 
-/// Handles the web-based onboarding wizard. No JWT. Mutating steps 404 after setup.
+/// Handles the web-based onboarding wizard. Every step but `status` goes through
+/// `SetupGateMiddleware`. Mutating steps 404 after setup.
 struct SetupController: RouteCollection {
     let setupMiddleware: SetupMiddleware
     let keys: JWTKeyCollection
 
     func boot(routes: any RoutesBuilder) throws {
-        let setup = routes.grouped("api", "setup")
-        setup.get("status", use: getStatus)
+        let open = routes.grouped("api", "setup")
+        open.get("status", use: getStatus)
+        let setup = open.grouped(SetupGateMiddleware(keys: keys))
         setup.post("admin", use: createAdmin)
         setup.post("passkeys", "register", "begin", use: passkeyRegisterBegin)
         setup.post("passkeys", "register", "finish", use: passkeyRegisterFinish)
@@ -49,6 +51,8 @@ struct SetupController: RouteCollection {
         let authDisabled: Bool
         let authMode: String
         let proxied: Bool
+        /// What this browser needs before it can take the next setup step.
+        let access: SetupAccess
     }
 
     /// Resume join-ready only after identity is complete. A pairing receipt can
@@ -78,7 +82,7 @@ struct SetupController: RouteCollection {
             hasAdmin: snapshot.hasAdmin,
         )
         let bypassed = AuthBypass.allows(req)
-        return StatusResponse(
+        return try await StatusResponse(
             complete: bypassed || Self.isSetupFinished(
                 middlewareComplete: setupMiddleware.isSetupComplete,
                 joined: joined,
@@ -89,6 +93,7 @@ struct SetupController: RouteCollection {
             authDisabled: bypassed,
             authMode: Config.authMode.rawValue,
             proxied: AuthBypass.isProxied(req),
+            access: SetupAccess.evaluate(req, keys: keys),
         )
     }
 
@@ -101,6 +106,8 @@ struct SetupController: RouteCollection {
 
     struct AdminResponse: Content {
         let success: Bool
+        /// Setup asks for a session from here on.
+        let token: String
     }
 
     @Sendable
@@ -118,7 +125,7 @@ struct SetupController: RouteCollection {
         }
 
         let hash = try Bcrypt.hash(body.password)
-        try await req.db.write { db in
+        let admin = try await req.db.write { db in
             // Create user if not exists, or set password if empty
             if let existing = try User.filter(User.Columns.username == body.username).fetchOne(db) {
                 guard existing.password.isEmpty else {
@@ -129,6 +136,7 @@ struct SetupController: RouteCollection {
                     hash: hash,
                     db: db,
                 )
+                return existing
             } else {
                 let existingCount = try User.fetchCount(db)
                 let user = User(
@@ -139,10 +147,14 @@ struct SetupController: RouteCollection {
                     role: UserRolePolicy.roleForNewUser(existingUserCount: existingCount).rawValue,
                 )
                 try user.insert(db)
+                return user
             }
         }
 
-        return AdminResponse(success: true)
+        return try await AdminResponse(
+            success: true,
+            token: AuthService.signAccessToken(user: admin, keys: keys),
+        )
     }
 
     @Sendable
@@ -152,7 +164,7 @@ struct SetupController: RouteCollection {
         }
         let body = (try? req.content.decode(PasskeyRegisterBeginRequest.self)) ?? PasskeyRegisterBeginRequest()
         let user = try await req.db.write { db in
-            try Self.ensureSetupAdmin(db: db)
+            try User.ensureSetupAdmin(db)
         }
         let rp = try PasskeyService.relyingParty(
             hostHeader: req.headers[.host].first,
@@ -166,8 +178,17 @@ struct SetupController: RouteCollection {
         return try Response(status: .ok, headers: headers, body: .init(data: begin.responseBody()))
     }
 
+    struct SetupPasskeyResponse: Content {
+        let id: String
+        let name: String
+        let createdAt: String
+        let credentialId: String
+        /// Setup asks for a session from here on.
+        let token: String
+    }
+
     @Sendable
-    func passkeyRegisterFinish(req: Request) async throws -> PasskeyCredentialResponse {
+    func passkeyRegisterFinish(req: Request) async throws -> SetupPasskeyResponse {
         guard !setupMiddleware.isSetupComplete else {
             throw Abort(.notFound)
         }
@@ -182,14 +203,14 @@ struct SetupController: RouteCollection {
             throw BarkVisorError.badRequest("Invalid passkey credential")
         }
         let user = try await req.db.write { db in
-            try Self.ensureSetupAdmin(db: db)
+            try User.ensureSetupAdmin(db)
         }
         let rp = try PasskeyService.relyingParty(
             hostHeader: req.headers[.host].first,
             originHeader: req.headers[.origin].first,
         )
         let credentialJSON = try JSONSerialization.data(withJSONObject: credential)
-        return try await PasskeyService.finishRegister(
+        let added = try await PasskeyService.finishRegister(
             sessionId: sessionId,
             credentialJSON: credentialJSON,
             name: obj["name"] as? String,
@@ -197,24 +218,13 @@ struct SetupController: RouteCollection {
             rp: rp,
             db: req.db,
         )
-    }
-
-    static func ensureSetupAdmin(db: Database) throws -> User {
-        if let existing = try User.filter(User.Columns.username == "admin").fetchOne(db) {
-            return existing
-        }
-        if let existing = try User.fetchOne(db) {
-            return existing
-        }
-        let user = User(
-            id: UUID().uuidString,
-            username: "admin",
-            password: "",
-            createdAt: iso8601.string(from: Date()),
-            role: UserRolePolicy.roleForNewUser(existingUserCount: 0).rawValue,
+        return try await SetupPasskeyResponse(
+            id: added.id,
+            name: added.name,
+            createdAt: added.createdAt,
+            credentialId: added.credentialId,
+            token: AuthService.signAccessToken(user: user, keys: keys),
         )
-        try user.insert(db)
-        return user
     }
 
     /// Empty-password row: set the hash only. Setup must not overwrite `role`

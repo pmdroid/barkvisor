@@ -251,6 +251,15 @@ api_code() {
   curl "${args[@]}" "$@"
 }
 
+# password_login USER PASSWORD. Sets TOKEN.
+password_login() {
+  local login_json
+  login_json="$(api POST /api/auth/login -d "$(jq -n --arg u "$1" --arg p "$2" '{username:$u,password:$p}')")"
+  TOKEN="$(echo "$login_json" | jq -r '.token // empty')"
+  [[ -n "$TOKEN" ]] || fail "login failed: $login_json"
+  log "login OK"
+}
+
 # Complete setup wizard or login. Sets TOKEN.
 # Uses BARKVISOR_ADMIN_USER / BARKVISOR_ADMIN_PASSWORD.
 setup_or_login() {
@@ -258,7 +267,7 @@ setup_or_login() {
   [[ -n "${BARKVISOR_ADMIN_PASSWORD:-}" ]] ||
     fail "BARKVISOR_ADMIN_PASSWORD is required; no default is used (set it explicitly to avoid creating well-known admin accounts)"
   local admin_password="$BARKVISOR_ADMIN_PASSWORD"
-  local status_json complete code complete_json login_json
+  local complete code complete_json
 
   STATUS_JSON="$(api GET /api/setup/status || true)"
   complete="$(echo "$STATUS_JSON" | jq -r '.complete // false' 2>/dev/null || echo false)"
@@ -266,9 +275,15 @@ setup_or_login() {
   if [[ "$complete" != "true" ]]; then
     log "setup incomplete — creating admin + skipping bridge"
     code="$(api_code POST /api/setup/admin -d "$(jq -n --arg u "$admin_user" --arg p "$admin_password" '{username:$u,password:$p}')")"
-    if [[ "$code" != "200" && "$code" != "409" ]]; then
-      fail "POST /api/setup/admin returned HTTP $code: $(cat "${SMOKE_BODY_FILE:-/tmp/barkvisor-smoke-body.$$}" 2>/dev/null || true)"
-    fi
+    # The steps after this one need a session. 403 means the admin was added by an earlier run.
+    case "$code" in
+      200)
+        TOKEN="$(jq -r '.token // empty' "${SMOKE_BODY_FILE:-/tmp/barkvisor-smoke-body.$$}")"
+        [[ -n "$TOKEN" ]] || fail "POST /api/setup/admin did not return a token"
+        ;;
+      403) password_login "$admin_user" "$admin_password" ;;
+      *) fail "POST /api/setup/admin returned HTTP $code: $(cat "${SMOKE_BODY_FILE:-/tmp/barkvisor-smoke-body.$$}" 2>/dev/null || true)" ;;
+    esac
 
     code="$(api_code POST /api/setup/bridge/skip -d '{}')"
     [[ "$code" == "200" ]] || fail "POST /api/setup/bridge/skip returned HTTP $code"
@@ -291,10 +306,7 @@ setup_or_login() {
   fi
 
   if [[ -z "${TOKEN:-}" ]]; then
-    login_json="$(api POST /api/auth/login -d "$(jq -n --arg u "$admin_user" --arg p "$admin_password" '{username:$u,password:$p}')")"
-    TOKEN="$(echo "$login_json" | jq -r '.token // empty')"
-    [[ -n "$TOKEN" && "$TOKEN" != "null" ]] || fail "login failed: $login_json"
-    log "login OK"
+    password_login "$admin_user" "$admin_password"
   fi
   export TOKEN
 }

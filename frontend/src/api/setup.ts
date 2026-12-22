@@ -4,7 +4,16 @@ import { createPasskey } from '../utils/webauthn'
 
 const setupApi = axios.create({ baseURL: '/api/setup' })
 
+setupApi.interceptors.request.use((config) => {
+  const token = localStorage.getItem('token')
+  if (token) config.headers.Authorization = `Bearer ${token}`
+  return config
+})
+
 export { setupApi }
+
+/** What this browser needs before the next setup step: nothing, a one-time code, or a sign-in. */
+export type SetupAccess = 'open' | 'code' | 'signin'
 
 export interface SetupStatus {
   complete: boolean
@@ -14,6 +23,7 @@ export interface SetupStatus {
   authDisabled?: boolean
   authMode?: string
   proxied?: boolean
+  access?: SetupAccess
 }
 
 export interface InterfaceInfo {
@@ -39,21 +49,19 @@ export async function getSetupStatus(): Promise<SetupStatus> {
   return data
 }
 
-export async function createAdmin(username: string, password: string): Promise<void> {
-  await setupApi.post('/admin', { username, password })
-}
-
-export async function registerSetupPasskey(name?: string): Promise<void> {
+/** Adds the first passkey and returns the session that the rest of setup needs. */
+export async function registerSetupPasskey(name?: string): Promise<string> {
   const { data: begin } = await setupApi.post<{ sessionId: string; publicKey: Record<string, unknown> }>(
     '/passkeys/register/begin',
     name ? { name } : {},
   )
   const credential = await createPasskey(begin.publicKey)
-  await setupApi.post('/passkeys/register/finish', {
+  const { data } = await setupApi.post<{ token: string }>('/passkeys/register/finish', {
     sessionId: begin.sessionId,
     credential,
     name,
   })
+  return data.token
 }
 
 export async function listInterfaces(): Promise<InterfaceInfo[]> {

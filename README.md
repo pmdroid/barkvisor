@@ -25,7 +25,7 @@ QEMU is installed separately. Each guide explains which runtime packages you nee
 
 After installation:
 
-1. Open `http://localhost:7777` on the Device.
+1. Open `http://localhost:7777` on the Device. From another computer, run `sudo barkvisor sign-in-code` on the Device for its address and a one-time setup code.
 2. Complete [first-run setup](docs/getting-started-first-launch.md).
 3. [Create your first VM](docs/getting-started-quickstart.md) or [install an App](docs/using-apps.md).
 

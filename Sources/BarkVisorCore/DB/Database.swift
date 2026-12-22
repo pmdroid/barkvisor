@@ -16,6 +16,8 @@ public final class AppDatabase: Sendable {
             throw ServiceProcessRoleError.serverCannotOpenAuthoritativeState
         }
         var config = Configuration()
+        // `barkvisor sign-in-code` writes to this file while the Device runs.
+        config.busyMode = .timeout(5)
         config.prepareDatabase { db in
             try db.execute(sql: "PRAGMA foreign_keys = ON")
         }

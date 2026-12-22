@@ -51,8 +51,9 @@ onMounted(() => {
     devices.startReachabilityPolling()
   }
 })
+// Setup signs people in before the Device answers anything but setup.
 watch(
-  () => auth.isAuthenticated,
+  () => auth.isAuthenticated && route.name !== 'setup',
   (ok) => {
     if (ok) {
       devices.startReachabilityPolling()

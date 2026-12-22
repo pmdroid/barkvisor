@@ -14,6 +14,7 @@ import {
   getRepoSyncStatus,
   completeSetup,
   type RepoSyncStatus,
+  type SetupAccess,
   type SetupStatus,
 } from '../api/setup'
 import { getSetupDeviceName, saveSetupDeviceName } from '../api/deviceName'
@@ -24,13 +25,16 @@ import { saveSecuritySettings } from '../api/security'
 import { DEVICE_LABEL, HOME_LABEL } from '../utils/terminology'
 import { isPasskeyAvailable, passkeyBlock, passkeyUnavailableMessage } from '../utils/webauthn'
 import PasskeyBlocked from '../components/PasskeyBlocked.vue'
+import SignInCodeForm from '../components/SignInCodeForm.vue'
 
 const router = useRouter()
 const authStore = useAuthStore()
 const caps = useCapabilitiesStore()
 const step = ref(1)
+const access = ref<SetupAccess>('open')
 
 const panel = computed(() => {
+  if (access.value !== 'open') return 'access'
   if (step.value === 1) return 'welcome'
   if (step.value === 2) return 'admin'
   if (step.value === 3) return 'library'
@@ -85,13 +89,11 @@ const railState = computed(() => {
 
 onMounted(async () => {
   await caps.fetchCapabilities()
-  try {
-    const named = await getSetupDeviceName()
-    deviceName.value = named.displayName
-    deviceHostname.value = named.hostname
-  } catch {
-    deviceName.value = ''
-  }
+  await openWizard()
+})
+
+/** Starts the wizard, or picks it up where it was left. Runs again after a sign-in. */
+async function openWizard() {
   let status: SetupStatus = { complete: false }
   try {
     status = await getSetupStatus()
@@ -99,10 +101,32 @@ onMounted(async () => {
   }
   if (status.complete) {
     router.replace('/login')
-  } else if (status.admin) {
-    step.value = 3
+    return
   }
-})
+  access.value = status.access ?? 'open'
+  if (access.value !== 'open') return
+  if (status.admin) step.value = 3
+  try {
+    const named = await getSetupDeviceName()
+    deviceName.value = named.displayName
+    deviceHostname.value = named.hostname
+  } catch {
+    deviceName.value = ''
+  }
+}
+
+async function signInWithPasskey() {
+  error.value = ''
+  loading.value = true
+  try {
+    await authStore.loginWithPasskey()
+    await openWizard()
+  } catch (e: any) {
+    error.value = apiErrorMessage(e, 'Passkey sign-in failed')
+  } finally {
+    loading.value = false
+  }
+}
 
 async function saveWelcomeName() {
   const name = deviceName.value.trim() || deviceHostname.value.trim()
@@ -152,7 +176,7 @@ async function submitAdmin() {
   }
   loading.value = true
   try {
-    await registerSetupPasskey()
+    authStore.adoptSetupToken(await registerSetupPasskey())
     await nextStep()
   } catch (e: any) {
     error.value = apiErrorMessage(e, 'Failed to add passkey')
@@ -190,8 +214,7 @@ async function finishSetup() {
   try {
     const { token } = await completeSetup()
     clearSetupCache()
-    authStore.token = token
-    localStorage.setItem('token', token)
+    authStore.adoptSetupToken(token)
     if (skipSignIn.value) {
       await saveSecuritySettings('loopback', false)
       await refreshFrontDoorStatus()
@@ -260,6 +283,31 @@ async function finishSetup() {
 
         <!-- Detail pane -->
         <div class="content">
+          <!-- Another computer, or setup was already started -->
+          <div v-if="panel === 'access'" class="pane">
+            <div class="eyebrow">{{ access === 'signin' ? 'Setup in progress' : 'Before you start' }}</div>
+            <h1>{{ access === 'signin' ? 'Sign in to finish setup' : 'Enter your setup code' }}</h1>
+            <p v-if="access === 'signin'" class="sub">
+              Someone already added a passkey to this {{ DEVICE_LABEL }}. Sign in to pick up
+              where setup stopped.
+            </p>
+            <p v-else class="sub">
+              You are opening this {{ DEVICE_LABEL }} from another computer. The code shows that
+              it is yours to set up.
+            </p>
+            <template v-if="access === 'signin' && passkeysAvailable">
+              <FormError v-if="error" :message="error" />
+              <AppButton
+                class="access-passkey"
+                variant="primary"
+                icon="key"
+                :loading="loading"
+                @click="signInWithPasskey"
+              >{{ loading ? 'Waiting for passkey...' : 'Sign in with passkey' }}</AppButton>
+            </template>
+            <SignInCodeForm @signed-in="openWizard" />
+          </div>
+
           <!-- Welcome -->
           <div v-if="panel === 'welcome'" class="pane">
             <div class="eyebrow">Step 01 — Welcome</div>
@@ -448,6 +496,9 @@ async function finishSetup() {
 </template>
 
 <style scoped>
+.access-passkey {
+  margin-bottom: 20px;
+}
 .skip-signin {
   display: flex;
   gap: 8px;

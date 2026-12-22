@@ -1416,7 +1416,15 @@ paths:
       operationId: getSetupStatus
       security: []
       x-barkvisor-stability: evolving
-      summary: First-run setup state and whether this request skips sign-in
+      summary: First-run setup state and what this browser needs to go on
+      description: |
+        The only setup call that answers everyone. Every other call under
+        `/api/setup` returns 403 unless `access` is `open`: the request comes
+        from the Device itself before the first passkey exists, or it carries
+        an admin session. `code` asks for the one-time code that
+        `barkvisor sign-in-code` prints, redeemed at
+        `/api/auth/login-offers/redeem`. `signin` asks for that code or a
+        passkey sign-in.
       responses:
         "200":
           description: Setup status
@@ -1431,7 +1439,7 @@ paths:
     get:
       tags: [evolving]
       operationId: getSetupLibrary
-      security: []
+      security: [{}, { bearerAuth: [] }]
       x-barkvisor-stability: evolving
       summary: Library directory during first-run setup
       responses:
@@ -1445,7 +1453,7 @@ paths:
     put:
       tags: [evolving]
       operationId: updateSetupLibrary
-      security: []
+      security: [{}, { bearerAuth: [] }]
       x-barkvisor-stability: evolving
       summary: Save the Library folder during first-run setup
       requestBody:
@@ -1467,7 +1475,7 @@ paths:
     get:
       tags: [evolving]
       operationId: getSetupDeviceName
-      security: []
+      security: [{}, { bearerAuth: [] }]
       x-barkvisor-stability: evolving
       summary: Display name during first-run setup
       responses:
@@ -1481,7 +1489,7 @@ paths:
     put:
       tags: [evolving]
       operationId: updateSetupDeviceName
-      security: []
+      security: [{}, { bearerAuth: [] }]
       x-barkvisor-stability: evolving
       summary: Set the Device name during first-run setup
       requestBody:
@@ -1503,7 +1511,7 @@ paths:
     get:
       tags: [evolving]
       operationId: browseSetupFolders
-      security: []
+      security: [{}, { bearerAuth: [] }]
       x-barkvisor-stability: evolving
       summary: List folders during first-run setup
       parameters:
@@ -1534,7 +1542,7 @@ paths:
     post:
       tags: [evolving]
       operationId: createSetupBrowseFolder
-      security: []
+      security: [{}, { bearerAuth: [] }]
       x-barkvisor-stability: evolving
       summary: Create a folder during first-run setup
       requestBody:
@@ -1823,7 +1831,7 @@ paths:
         pin the issuer fingerprint, and persist the trust bundle including
         agentPort. QR is required so a caller cannot aim server-side HTTP
         redeem at an arbitrary host. Unauthenticated only from this Device
-        (loopback) until setup completes; after setup, JWT is required.
+        (loopback) until the first admin exists; after that, JWT is required.
         Join targets must resolve to RFC1918 or IPv6 ULA addresses. Rate
         limited with the pairing limiter, which stays on when login
         limiting is disabled.
@@ -3004,7 +3012,7 @@ components:
 
     SetupStatus:
       type: object
-      required: [complete, joined, admin, authDisabled, authMode, proxied]
+      required: [complete, joined, admin, authDisabled, authMode, proxied, access]
       properties:
         complete:
           type: boolean
@@ -3019,6 +3027,10 @@ components:
           enum: [secure, loopback, disabled]
         proxied:
           type: boolean
+        access:
+          type: string
+          enum: [open, code, signin]
+          description: What this browser needs before the next setup step.
 
     RefreshRequest:
       type: object

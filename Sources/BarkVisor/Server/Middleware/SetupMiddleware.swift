@@ -28,6 +28,13 @@ final class SetupMiddleware: AsyncMiddleware, @unchecked Sendable {
         path == "/api/setup" || path.hasPrefix("/api/setup/")
     }
 
+    /// A sign-in code, or the passkey added earlier, carries setup on in another browser.
+    static func isSignInPath(_ path: String) -> Bool {
+        path == "/api/auth/login"
+            || path == "/api/auth/login-offers/redeem"
+            || path.hasPrefix("/api/auth/passkeys/login/")
+    }
+
     func respond(to request: Request, chainingTo next: any AsyncResponder) async throws -> Response {
         let path = request.url.path
 
@@ -44,7 +51,8 @@ final class SetupMiddleware: AsyncMiddleware, @unchecked Sendable {
             || path == "/api/openapi.yaml"
             || path == "/api/contract"
             || path == "/api/pairing/redeem"
-            || path == "/api/pairing/join" {
+            || path == "/api/pairing/join"
+            || Self.isSignInPath(path) {
             return try await next.respond(to: request)
         }
 

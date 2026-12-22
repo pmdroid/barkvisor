@@ -45,7 +45,7 @@ public enum RemoteAccessSettings {
         }
     }
 
-    public static func formatDeviceURL(_ raw: String?) -> String {
+    public static func formatDeviceURL(_ raw: String?, port: Int = Config.port) -> String {
         let host: String
         do {
             guard let parsed = try parseAdvertiseHost(raw) else { return "" }
@@ -57,7 +57,7 @@ public enum RemoteAccessSettings {
             return "https://\(host)"
         }
         let formatted = host.contains(":") ? "[\(host)]" : host
-        return "http://\(formatted):\(Config.port)"
+        return "http://\(formatted):\(port)"
     }
 
     public static func save(

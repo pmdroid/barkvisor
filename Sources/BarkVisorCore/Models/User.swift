@@ -57,4 +57,23 @@ public struct User: Codable, Sendable, FetchableRecord, PersistableRecord, Table
         }
         return try User.fetchOne(db, key: passkey.userId)
     }
+
+    /// The person setup is for. Has no password or passkey until they add one.
+    public static func ensureSetupAdmin(_ db: Database) throws -> User {
+        if let existing = try User.filter(User.Columns.username == "admin").fetchOne(db) {
+            return existing
+        }
+        if let existing = try User.fetchOne(db) {
+            return existing
+        }
+        let user = User(
+            id: UUID().uuidString,
+            username: "admin",
+            password: "",
+            createdAt: iso8601.string(from: Date()),
+            role: UserRolePolicy.roleForNewUser(existingUserCount: 0).rawValue,
+        )
+        try user.insert(db)
+        return user
+    }
 }
