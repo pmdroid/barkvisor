@@ -1,3 +1,12 @@
+# An API-only Device runs barkvisor-agent.service. Upgrades must leave it that
+# way, also where an earlier package enabled barkvisor.service beside it.
+# Ask before retire_split_services, which stops the split's console.
+agent_only() {
+  systemctl is-enabled --quiet barkvisor-agent.service 2>/dev/null &&
+    ! systemctl is-active --quiet barkvisor.service &&
+    ! systemctl is-active --quiet barkvisor-server.service
+}
+
 # Builds of main after alpha.13 ran barkvisor-daemon and barkvisor-server.
 # Remove both and set was_split=1 if they were in use, so the caller starts
 # barkvisor.service in their place.
@@ -37,14 +46,20 @@ post_install() {
     udevadm trigger --subsystem-match=vfio || true
   fi
   systemctl daemon-reload >/dev/null 2>&1 || true
+  mode=console
+  if agent_only; then mode=agent; fi
   retire_split_services
-  systemctl enable barkvisor.service >/dev/null 2>&1 || true
-  if [ "$was_split" = 1 ]; then
-    systemctl start barkvisor.service >/dev/null 2>&1 || true
+  if [ "$mode" = agent ]; then
+    systemctl disable barkvisor.service >/dev/null 2>&1 || true
+    systemctl restart barkvisor-agent.service >/dev/null 2>&1 || true
   else
-    systemctl try-restart barkvisor.service >/dev/null 2>&1 || true
+    systemctl enable barkvisor.service >/dev/null 2>&1 || true
+    if [ "$was_split" = 1 ]; then
+      systemctl start barkvisor.service >/dev/null 2>&1 || true
+    else
+      systemctl try-restart barkvisor.service >/dev/null 2>&1 || true
+    fi
   fi
-  systemctl try-restart barkvisor-agent.service >/dev/null 2>&1 || true
 }
 
 post_upgrade() {

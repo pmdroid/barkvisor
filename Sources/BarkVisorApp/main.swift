@@ -260,6 +260,19 @@ func runDaemon() async {
         exit(1)
     }
 
+    #if !os(Windows)
+        let dataLock: DataDirectoryLock
+        do {
+            try Config.ensureDirectories()
+            dataLock = try DataDirectoryLock.acquire(directory: Config.dataDir)
+        } catch {
+            Log.server.critical("\(error)")
+            FileHandle.standardError.write(Data("\(error)\n".utf8))
+            exit(1)
+        }
+        defer { withExtendedLifetime(dataLock) {} }
+    #endif
+
     #if os(Windows)
         WindowsService.attach()
     #else

@@ -132,6 +132,8 @@ struct UpdateServiceTests {
         #expect(deb.fixDependsExecutable == "/usr/bin/apt-get")
         #expect(deb.fixDependsArguments == ["-f", "install", "-y"])
         #expect(deb.restartArguments == ["restart", "barkvisor.service"])
+        let agent = AppliancePackageInstaller.plan(kind: .deb, packagePath: "/tmp/bv.deb", role: .agent)
+        #expect(agent.restartArguments == ["restart", "barkvisor-agent.service"])
         #expect(!deb.mentionsBrew)
 
         let pkg = AppliancePackageInstaller.plan(kind: .pkg, packagePath: "/tmp/bv.pkg")

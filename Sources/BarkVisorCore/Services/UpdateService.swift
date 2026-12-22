@@ -81,7 +81,11 @@ public enum PackageUpdateOutcome {
 }
 
 public enum AppliancePackageInstaller {
-    public static func plan(kind: AppliancePackageKind, packagePath: String) -> PackageInstallPlan {
+    public static func plan(
+        kind: AppliancePackageKind,
+        packagePath: String,
+        role: DaemonRole = Config.daemonRole,
+    ) -> PackageInstallPlan {
         switch kind {
         case .deb:
             PackageInstallPlan(
@@ -90,7 +94,7 @@ public enum AppliancePackageInstaller {
                 fixDependsExecutable: "/usr/bin/apt-get",
                 fixDependsArguments: ["-f", "install", "-y"],
                 restartExecutable: "/bin/systemctl",
-                restartArguments: ["restart", "barkvisor.service"],
+                restartArguments: ["restart", "\(role.commandName).service"],
             )
         case .pkg:
             PackageInstallPlan(

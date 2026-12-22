@@ -362,6 +362,12 @@ install_linux() {
     return 0
   fi
   as_root dpkg -i "$pkg" || as_root apt-get install -f -y
+  if systemctl is-enabled --quiet barkvisor-agent.service 2>/dev/null &&
+    ! systemctl is-active --quiet barkvisor.service; then
+    log "API-only Device: keeping barkvisor-agent.service"
+    as_root systemctl start barkvisor-agent.service
+    return 0
+  fi
   as_root systemctl enable --now barkvisor.service
 }
 

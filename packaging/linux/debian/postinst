@@ -4,6 +4,15 @@ set -e
 DATA_DIR=/var/lib/barkvisor
 RUN_DIR=/var/run/barkvisor
 
+# An API-only Device runs barkvisor-agent.service. Upgrades must leave it that
+# way, also where an earlier package enabled barkvisor.service beside it.
+# Ask before retire_split_services, which stops the split's console.
+agent_only() {
+  systemctl is-enabled --quiet barkvisor-agent.service 2>/dev/null &&
+    ! systemctl is-active --quiet barkvisor.service &&
+    ! systemctl is-active --quiet barkvisor-server.service
+}
+
 # Builds of main after alpha.13 ran barkvisor-daemon and barkvisor-server.
 # Remove both and set was_split=1 if they were in use, so the caller starts
 # barkvisor.service in their place.
@@ -84,16 +93,24 @@ case "$1" in
     fi
     if command -v systemctl >/dev/null 2>&1; then
       systemctl daemon-reload || true
+      mode=console
+      if agent_only; then mode=agent; fi
       retire_split_services
-      if [ -z "${BARKVISOR_SKIP_ENABLE:-}" ]; then
-        systemctl enable barkvisor.service >/dev/null 2>&1 || true
-      fi
-      if [ "$was_split" = 1 ] && [ -z "${BARKVISOR_SKIP_ENABLE:-}" ]; then
-        systemctl start barkvisor.service >/dev/null 2>&1 || true
-      else
+      if [ -n "${BARKVISOR_SKIP_ENABLE:-}" ]; then
         systemctl try-restart barkvisor.service >/dev/null 2>&1 || true
+        systemctl try-restart barkvisor-agent.service >/dev/null 2>&1 || true
+      elif [ "$mode" = agent ]; then
+        systemctl disable barkvisor.service >/dev/null 2>&1 || true
+        # restart, not try-restart: prerm stopped the agent for the upgrade.
+        systemctl restart barkvisor-agent.service >/dev/null 2>&1 || true
+      else
+        systemctl enable barkvisor.service >/dev/null 2>&1 || true
+        if [ "$was_split" = 1 ]; then
+          systemctl start barkvisor.service >/dev/null 2>&1 || true
+        else
+          systemctl try-restart barkvisor.service >/dev/null 2>&1 || true
+        fi
       fi
-      systemctl try-restart barkvisor-agent.service >/dev/null 2>&1 || true
     fi
     ;;
 esac

@@ -73,4 +73,17 @@ struct ApplianceUnitTests {
         let remove = try #require(prerm.range(of: "remove|deconfigure"))
         #expect(!prerm[upgrade.upperBound ..< remove.lowerBound].contains("stop_units"))
     }
+
+    @Test func `an api only device stays api only after an upgrade`() throws {
+        for relative in Self.linuxHooks where relative != "scripts/install-linux.sh" {
+            let script = try read(relative)
+            let agent = try #require(script.range(of: "\"$mode\" = agent ]; then"), "\(relative)")
+            let keep = String(script[agent.upperBound...].prefix(while: { $0 != "}" }))
+            let end = try #require(keep.range(of: "else"))
+            let branch = keep[..<end.lowerBound]
+            #expect(branch.contains("systemctl disable barkvisor.service"), "\(relative)")
+            #expect(branch.contains("systemctl restart barkvisor-agent.service"), "\(relative)")
+            #expect(!branch.contains("start barkvisor.service"), "\(relative)")
+        }
+    }
 }

@@ -157,6 +157,15 @@ build_tar() {
 #!/usr/bin/env bash
 # Install staged BarkVisor tree onto this host (root).
 set -euo pipefail
+# An API-only Device runs barkvisor-agent.service. Upgrades must leave it that
+# way, also where an earlier package enabled barkvisor.service beside it.
+# Ask before retire_split_services, which stops the split's console.
+agent_only() {
+  systemctl is-enabled --quiet barkvisor-agent.service 2>/dev/null &&
+    ! systemctl is-active --quiet barkvisor.service &&
+    ! systemctl is-active --quiet barkvisor-server.service
+}
+
 # Builds of main after alpha.13 ran barkvisor-daemon and barkvisor-server.
 # Remove both and set was_split=1 if they were in use, so the caller starts
 # barkvisor.service in their place.
@@ -197,16 +206,22 @@ install -d -o barkvisor -g barkvisor -m 0755 /var/lib/barkvisor /var/run/barkvis
 install -d -m 0755 /etc/qemu
 if command -v systemctl >/dev/null 2>&1; then
   systemctl daemon-reload
+  mode=console
+  if agent_only; then mode=agent; fi
   retire_split_services
-  systemctl enable barkvisor.service
-  if [ "$was_split" = 1 ]; then
-    systemctl start barkvisor.service >/dev/null 2>&1 || true
+  if [ "$mode" = agent ]; then
+    systemctl disable barkvisor.service >/dev/null 2>&1 || true
+    systemctl restart barkvisor-agent.service >/dev/null 2>&1 || true
   else
-    systemctl try-restart barkvisor.service >/dev/null 2>&1 || true
+    systemctl enable barkvisor.service
+    if [ "$was_split" = 1 ]; then
+      systemctl start barkvisor.service >/dev/null 2>&1 || true
+    else
+      systemctl try-restart barkvisor.service >/dev/null 2>&1 || true
+    fi
   fi
-  systemctl try-restart barkvisor-agent.service >/dev/null 2>&1 || true
   echo "Start with: systemctl start barkvisor.service"
-  echo "API-only Device: systemctl enable --now barkvisor-agent.service"
+  echo "API-only Device: systemctl disable --now barkvisor.service && systemctl enable --now barkvisor-agent.service"
 fi
 echo "Installed. UI: http://$(hostname -I 2>/dev/null | awk '{print $1}'):7777"
 EOS
