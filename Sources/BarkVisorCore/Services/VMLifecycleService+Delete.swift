@@ -148,7 +148,15 @@ extension VMLifecycleService {
         keepDisk: Bool,
         db: DatabasePool,
     ) async throws {
-        if keepDisk {
+        let sharedWith = try await db.read { db in
+            try VM.filter(Column("id") != vmID).fetchAll(db).first { other in
+                other.bootDiskId == bootDiskId || other.decodedAdditionalDiskIds.contains(bootDiskId)
+            }?.name
+        }
+        if let sharedWith, !keepDisk {
+            Log.vm.warning("Keeping disk \(bootDiskId): it is still attached to \(sharedWith)", vm: vmID)
+        }
+        if keepDisk || sharedWith != nil {
             try await db.write { db in
                 try db.execute(
                     sql: "UPDATE disks SET vmId = NULL WHERE id = ? AND vmId = ?",

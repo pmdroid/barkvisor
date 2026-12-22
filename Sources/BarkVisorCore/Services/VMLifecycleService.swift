@@ -496,7 +496,8 @@ extension VMLifecycleService {
                 guard let disk = try Disk.fetchOne(db, key: existingId) else {
                     throw BarkVisorError.badRequest("Disk not found")
                 }
-                guard disk.vmId == nil else {
+                let attachments = try DiskService.attachmentsByDiskId(vms: VM.fetchAll(db), disks: [disk])
+                guard attachments[disk.id] == nil else {
                     throw BarkVisorError.badRequest("Disk is already attached to another VM")
                 }
                 try db.execute(
@@ -1066,16 +1067,22 @@ extension VMLifecycleService {
             if !missing.isEmpty {
                 throw BarkVisorError.badRequest("Disk(s) not found: \(missing.joined(separator: ", "))")
             }
-            let shared = try existingDisks.filter { disk in
-                if let owner = disk.vmId, owner != vm.id { return true }
-                return try VM.fetchAll(db).contains { other in
-                    other.id != vm.id && (
-                        other.bootDiskId == disk.id || other.decodedAdditionalDiskIds.contains(disk.id)
-                    )
-                }
-            }
-            if !shared.isEmpty {
-                throw BarkVisorError.conflict("Disk is already attached to another VM")
+            try requireAttachableDisks(existingDisks.map(\.id), to: vm, db: db)
+        }
+    }
+
+    /// Refuses a disk that another Workload boots from or has attached.
+    ///
+    /// Only a newly added disk is checked: an earlier release may have saved a
+    /// shared one, and that must not block every other edit of this Workload.
+    static func requireAttachableDisks(_ diskIds: [String], to vm: VM, db: Database) throws {
+        let kept = Set(vm.decodedAdditionalDiskIds)
+        let added = try Disk.filter(keys: diskIds.filter { !kept.contains($0) }).fetchAll(db)
+        guard !added.isEmpty else { return }
+        let attachments = try DiskService.attachmentsByDiskId(vms: VM.fetchAll(db), disks: added)
+        for disk in added {
+            if let other = attachments[disk.id]?.first(where: { $0.vmId != vm.id }) {
+                throw BarkVisorError.conflict("Disk \(disk.name) is already attached to \(other.vmName)")
             }
         }
     }

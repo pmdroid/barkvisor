@@ -71,6 +71,66 @@ final class DiskOwnershipTests {
         #expect(qmp.calls.first?.2 == 2_147_483_648)
     }
 
+    @Test func `deleting a VM with its disk keeps a disk another VM still uses`() async throws {
+        let file = try seed(id: "boot-b", owner: "vm-b")
+        try insertVM(id: "vm-a", boot: nil, extras: ["boot-b"])
+        try insertVM(id: "vm-b", boot: "boot-b", extras: [])
+        let victim = try await db.read { try #require(try VM.fetchOne($0, key: "vm-b")) }
+        try await VMLifecycleService.removeDeleteDisks(vm: victim, keepDisk: false, db: db)
+        #expect(FileManager.default.fileExists(atPath: file.path))
+        let row = try await db.read { try Disk.fetchOne($0, key: "boot-b") }
+        #expect(row != nil)
+        #expect(row?.vmId == nil)
+    }
+
+    @Test func `a disk of a starting VM is not resized underneath it`() async throws {
+        try seed(id: "data", owner: "vm-a", bytes: 1_073_741_824)
+        try insertVM(id: "vm-a", boot: nil, extras: ["data"], state: "starting")
+        let request = resizeRequest(StaticVMState(running: [], starting: ["vm-a"]))
+        await #expect(throws: BarkVisorError.self) {
+            _ = try await DiskService.resizeDisk(request, db: db)
+        }
+    }
+
+    @Test func `a disk of a stopped VM is still resized offline`() async throws {
+        let file = try seed(id: "data", owner: "vm-a", bytes: 1_073_741_824)
+        try insertVM(id: "vm-a", boot: nil, extras: ["data"])
+        // The seeded file is not a real image, so getting as far as qemu-img fails there,
+        // not on the attachment.
+        do {
+            _ = try await DiskService.resizeDisk(resizeRequest(StaticVMState(running: [])), db: db)
+            Issue.record("a fake image cannot be resized")
+        } catch BarkVisorError.conflict {
+            Issue.record("a stopped VM must not block a resize")
+        } catch {
+            #expect(FileManager.default.fileExists(atPath: file.path))
+        }
+    }
+
+    @Test func `an edit may keep a disk that is already shared but not add one`() async throws {
+        try seed(id: "shared", owner: nil)
+        try insertVM(id: "vm-a", boot: nil, extras: ["shared"])
+        try insertVM(id: "vm-b", boot: nil, extras: ["shared"])
+        try insertVM(id: "vm-c", boot: nil, extras: [])
+        try await db.write { db in
+            let sharing = try #require(try VM.fetchOne(db, key: "vm-b"))
+            try VMLifecycleService.requireAttachableDisks(["shared"], to: sharing, db: db)
+            let adding = try #require(try VM.fetchOne(db, key: "vm-c"))
+            #expect(throws: BarkVisorError.self) {
+                try VMLifecycleService.requireAttachableDisks(["shared"], to: adding, db: db)
+            }
+        }
+    }
+
+    private func resizeRequest(_ state: StaticVMState) -> DiskResizeRequest {
+        DiskResizeRequest(
+            id: "data", sizeGB: 2, vmState: state,
+            qmpDiskService: QMPDiskService(vmManager: VMManager(dbPool: db), dbPool: db, resizer: RecordingQMP()),
+            diskInfoCache: DiskInfoCache(dbPool: db),
+        )
+    }
+
+    @discardableResult
     private func seed(id: String, owner: String?, bytes: Int64 = 4) throws -> URL {
         let file = root.appendingPathComponent("\(id).qcow2")
         try Data("qcow".utf8).write(to: file)
@@ -101,11 +161,12 @@ final class DiskOwnershipTests {
 
 private struct StaticVMState: VMStateQuerying {
     let running: Set<String>
+    var starting: Set<String> = []
     func isRunning(_ vmID: String) async -> Bool {
         running.contains(vmID)
     }
     func isActiveOrStarting(_ vmID: String) async -> Bool {
-        running.contains(vmID)
+        running.contains(vmID) || starting.contains(vmID)
     }
     func allRunningVMs() async -> [String: RunningVM] {
         Dictionary(uniqueKeysWithValues: running.map { id in

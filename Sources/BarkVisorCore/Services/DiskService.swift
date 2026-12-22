@@ -575,11 +575,16 @@ public enum DiskService {
         if let live = attachments.first(where: { running[$0.vmId] != nil }) {
             try await request.qmpDiskService.resizeDisk(vmID: live.vmId, disk: disk, sizeBytes: newSizeBytes)
             disk.sizeBytes = newSizeBytes
-        } else if attachments.isEmpty {
+        } else {
+            // Attached to stopped Workloads or to none. One that is just starting is
+            // about to open the file, and qemu-img must not change it underneath.
+            for attachment in attachments where await request.vmState.isActiveOrStarting(attachment.vmId) {
+                throw BarkVisorError.conflict(
+                    "\(attachment.vmName) is starting. Resize the disk once it is running or stopped.",
+                )
+            }
             try resize(path: disk.path, sizeGB: request.sizeGB)
             disk.sizeBytes = try getVirtualSize(path: disk.path)
-        } else {
-            throw BarkVisorError.conflict("Disk is attached to a stopped VM")
         }
 
         let updatedDisk = disk
