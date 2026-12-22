@@ -10,6 +10,7 @@ public enum TailscaleProbe {
         "/usr/local/bin/tailscale",
         "/opt/homebrew/bin/tailscale",
         "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+        #"C:\Program Files\Tailscale\tailscale.exe"#,
     ]
 
     public struct Runner: Sendable {

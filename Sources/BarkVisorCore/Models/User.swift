@@ -45,7 +45,10 @@ public struct User: Codable, Sendable, FetchableRecord, PersistableRecord, Table
         if try User.filter(User.Columns.password != "").fetchCount(db) > 0 {
             return true
         }
-        return try PasskeyCredential.fetchCount(db) > 0
+        if try PasskeyCredential.fetchCount(db) > 0 {
+            return true
+        }
+        return try fetchAdminWithoutPasskey(db) != nil
     }
 
     public static func fetchProvisionedAdmin(_ db: Database) throws -> User? {
@@ -53,9 +56,22 @@ public struct User: Codable, Sendable, FetchableRecord, PersistableRecord, Table
             return user
         }
         guard let passkey = try PasskeyCredential.order(PasskeyCredential.Columns.createdAt.asc).fetchOne(db) else {
-            return nil
+            return try fetchAdminWithoutPasskey(db)
         }
         return try User.fetchOne(db, key: passkey.userId)
+    }
+
+    static let withoutPasskeyKey = "setup.finished_without_passkey"
+
+    /// Setup can finish where no passkey works. That person signs in with one-time codes until
+    /// they add a passkey, and counts as the admin from then on.
+    public static func finishSetupWithoutPasskey(_ user: User, db: Database) throws {
+        try AppSetting(key: withoutPasskeyKey, value: user.id).save(db, onConflict: .replace)
+    }
+
+    private static func fetchAdminWithoutPasskey(_ db: Database) throws -> User? {
+        guard let id = try AppSetting.fetchOne(db, key: withoutPasskeyKey)?.value else { return nil }
+        return try User.fetchOne(db, key: id)
     }
 
     /// The person setup is for. Has no password or passkey until they add one.

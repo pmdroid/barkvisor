@@ -10,37 +10,30 @@ See the [glossary](product-terminology.md) for Home, Device, and Workload defini
 
 ## Set up a remote Device
 
-Passkeys need a secure browser connection: `localhost` or an HTTPS hostname. Opening a remote Device's IP address over HTTP will not work for passkey setup.
-
-If you already use Tailscale, enable HTTPS access on the Device:
-
-```sh
-tailscale serve --bg 7777
-```
-
-Open the HTTPS address printed by the command. Tailscale must be installed and connected first; follow its [Serve instructions](https://tailscale.com/docs/reference/tailscale-cli/serve).
-
-Another option, for a Device with SSH access, is a tunnel from your computer:
-
-```sh
-ssh -L 7777:localhost:7777 <user>@<device-address>
-```
-
-Keep the tunnel open and browse to `http://localhost:7777`. This requires port 7777 to be free on your computer.
-
-Use the same hostname for later sign-ins. A passkey registered on `localhost` will not sign you in through a different hostname.
-
-### The setup code
-
-Setup from another computer starts with **Enter your setup code**, which shows that the Device is yours. On the Device, run:
+You can do the whole setup from another computer. On the Device, run:
 
 ```sh
 sudo barkvisor sign-in-code
 ```
 
-The command prints the Device's addresses and a one-time code. During setup the code works for 60 minutes; running the command again replaces it. On Windows, leave out `sudo` and use a terminal opened as administrator. For a portable Linux install, run it as the user that runs BarkVisor.
+It prints the Device's addresses and a one-time code. Open one of the addresses, for example `http://192.168.1.10:7777`, and enter the code. It shows that the Device is yours.
 
-A browser on the Device itself needs no code, and neither does the SSH tunnel.
+During setup the code works for 60 minutes, and only once. Running the command again replaces it. On Windows, leave out `sudo` and use a terminal opened as administrator. For a portable Linux install, run it as the user that runs BarkVisor.
+
+### Choose a secure address
+
+Passkeys work only at an HTTPS hostname or at `localhost`. At a plain address like the one above, the passkey step asks how you will open BarkVisor from now on:
+
+![Ways to open BarkVisor](img/setup-secure-address.png)
+
+- **With Tailscale:** BarkVisor turns on [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve) for this Device and gives you its `https://` address. Both computers need Tailscale. If Tailscale wants you to allow HTTPS first, the page links to that. If BarkVisor may not change Tailscale, the page shows the command to run on the Device.
+- **With my own domain:** for a web server, such as Caddy or nginx, that already serves a domain with HTTPS and passes requests on to BarkVisor. It must pass on the original `Host` header. Caddy does this by itself; nginx needs `proxy_set_header Host $host;`.
+- **With a tunnel from this computer:** the page shows an `ssh` command. While it runs, open `http://localhost:7777` on your computer. Port 7777 must be free there.
+- **Decide later:** finish setup without a passkey. Each sign-in then takes a new one-time code, and the Dashboard reminds you to add a passkey.
+
+Before you leave the page, BarkVisor checks that the new address reaches this Device. You stay signed in there and carry on where you were.
+
+A passkey works only at the address where you added it, so use that address for later sign-ins. If you open another one, the login page links to the right one.
 
 ## 1. Name the Device
 
@@ -54,7 +47,7 @@ On a private computer, you can select **skip sign-in on this computer**. Setup s
 
 ![Add a passkey](img/setup-passkey.png)
 
-Click **Add passkey** and confirm with Touch ID, Windows Hello, or your password manager. The web console uses a passkey instead of a username and password.
+Click **Add passkey** and confirm with Touch ID, Windows Hello, or your password manager. If the page asks how you will open BarkVisor instead, [choose a secure address](#choose-a-secure-address) first. The web console uses a passkey instead of a username and password.
 
 If setup was interrupted after this step, reopen the same address. The wizard picks up at the Library step. In another browser it first asks you to sign in with the passkey or a [one-time code](settings-passkeys.md#sign-in-without-a-passkey).
 

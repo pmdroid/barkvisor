@@ -22,10 +22,13 @@ import { useAuthStore } from '../stores/auth'
 import { useCapabilitiesStore } from '../stores/capabilities'
 import { clearSetupCache, refreshFrontDoorStatus } from '../router'
 import { saveSecuritySettings } from '../api/security'
+import { SIGN_IN_CODE_COMMAND } from '../utils/signInCode'
 import { DEVICE_LABEL, HOME_LABEL } from '../utils/terminology'
 import { isPasskeyAvailable, passkeyBlock, passkeyUnavailableMessage } from '../utils/webauthn'
 import PasskeyBlocked from '../components/PasskeyBlocked.vue'
+import SecureAddressChooser from '../components/SecureAddressChooser.vue'
 import SignInCodeForm from '../components/SignInCodeForm.vue'
+import { isLoopbackHostname, takeMoveCode } from '../utils/secureAddress'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -46,6 +49,9 @@ const loading = ref(false)
 const deviceName = ref('')
 const deviceHostname = ref('')
 const skipSignIn = ref(false)
+/** The choice is about the Device itself, so another computer doesn't get it. */
+const onDevice = isLoopbackHostname(window.location.hostname)
+const withoutPasskey = ref(false)
 
 const passkeysAvailable = isPasskeyAvailable()
 const passkeyBlocked = passkeyBlock()
@@ -88,9 +94,24 @@ const railState = computed(() => {
 })
 
 onMounted(async () => {
+  const code = takeMoveCode(window.location, window.history)
   await caps.fetchCapabilities()
-  await openWizard()
+  if (code) await arriveWithCode(code)
+  else await openWizard()
 })
+
+/** Coming from another address of this Device, where the name was already chosen. */
+async function arriveWithCode(code: string) {
+  let codeError = ''
+  try {
+    await authStore.loginWithCode(code)
+  } catch {
+    codeError = 'The code that brought you here is too old. Enter a new one.'
+  }
+  await openWizard()
+  if (access.value !== 'open') error.value = codeError
+  else if (step.value === 1) step.value = 2
+}
 
 /** Starts the wizard, or picks it up where it was left. Runs again after a sign-in. */
 async function openWizard() {
@@ -100,6 +121,7 @@ async function openWizard() {
   } catch {
   }
   if (status.complete) {
+    await refreshFrontDoorStatus()
     router.replace('/login')
     return
   }
@@ -177,12 +199,18 @@ async function submitAdmin() {
   loading.value = true
   try {
     authStore.adoptSetupToken(await registerSetupPasskey())
+    withoutPasskey.value = false
     await nextStep()
   } catch (e: any) {
     error.value = apiErrorMessage(e, 'Failed to add passkey')
   } finally {
     loading.value = false
   }
+}
+
+async function continueWithoutPasskey() {
+  withoutPasskey.value = true
+  await nextStep()
 }
 
 async function startSync() {
@@ -212,7 +240,7 @@ async function finishSetup() {
   error.value = ''
   loading.value = true
   try {
-    const { token } = await completeSetup()
+    const { token } = await completeSetup(withoutPasskey.value)
     clearSetupCache()
     authStore.adoptSetupToken(token)
     if (skipSignIn.value) {
@@ -305,6 +333,7 @@ async function finishSetup() {
                 @click="signInWithPasskey"
               >{{ loading ? 'Waiting for passkey...' : 'Sign in with passkey' }}</AppButton>
             </template>
+            <FormError v-else-if="error" :message="error" />
             <SignInCodeForm @signed-in="openWizard" />
           </div>
 
@@ -329,7 +358,7 @@ async function finishSetup() {
                 :placeholder="deviceHostname || 'Studio Mac'"
               />
             </div>
-            <label class="skip-signin">
+            <label v-if="onDevice" class="skip-signin">
               <input v-model="skipSignIn" type="checkbox" />
               Private single-user machine — skip sign-in on this computer
             </label>
@@ -349,12 +378,18 @@ async function finishSetup() {
             <p v-if="passkeysAvailable" class="sub">
               This passkey signs you in to this {{ HOME_LABEL }}.
             </p>
+            <SecureAddressChooser
+              v-else-if="passkeyBlocked?.kind === 'address'"
+              source="setup"
+              @later="continueWithoutPasskey"
+            />
             <PasskeyBlocked v-else-if="passkeyBlocked" :block="passkeyBlocked" />
             <FormError v-if="error" :message="error" />
             <div class="actions">
               <AppButton variant="ghost" type="button" @click="backToWelcome">Back</AppButton>
               <div class="spacer"></div>
               <AppButton
+                v-if="passkeyBlocked?.kind !== 'address'"
                 variant="primary"
                 :disabled="!passkeysAvailable"
                 :loading="loading"
@@ -451,7 +486,11 @@ async function finishSetup() {
               <div class="badge">&#10003;</div>
               <div>
                 <div class="t">{{ DEVICE_LABEL }} commissioned</div>
-                <div class="d">Admin account active · catalog state recorded below</div>
+                <div v-if="withoutPasskey" class="d">
+                  No passkey yet · each sign-in takes a new code from
+                  <code>{{ SIGN_IN_CODE_COMMAND }}</code>
+                </div>
+                <div v-else class="d">Admin account active · catalog state recorded below</div>
               </div>
             </div>
             <div class="kv">

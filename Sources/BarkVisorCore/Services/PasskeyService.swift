@@ -195,6 +195,7 @@ public enum PasskeyService {
         do {
             try await db.write { db in
                 try row.insert(db)
+                try RemoteAccessSettings.rememberSecureUrl(origin: rp.origin, db: db)
             }
         } catch {
             throw BarkVisorError.conflict("Passkey already registered")

@@ -5,6 +5,7 @@
 - **Welcome** — Device name field (prefilled from hostname) + checkbox **Private single-user machine — skip sign-in on this computer** + **Continue**. Joining an existing Home is CLI-only: `barkvisor join --code`
 - Create path: **Add a passkey** (localhost or https hostname, not a raw IP) → **Image Library** folder pick → **Image Catalog** sync (or Skip) → **All Set!** → **Launch Dashboard**
 - **Enter your setup code** (another computer) or **Sign in to finish setup** (a passkey exists already) comes before the wizard. The Device's own browser sees neither before the first passkey.
+- At a plain address (`http://<ip>:7777`) the passkey step shows **With Tailscale / With my own domain / With a tunnel from this computer / Decide later** instead. **Decide later** → **Continue without a passkey** finishes setup; the Dashboard then shows an **Add a passkey** reminder that opens the same choices in Settings.
 - Ops-checklist rail tracks 01–05; setup is forced until `/api/setup/status` says `complete`. `/api/setup/complete` rejects until an admin exists and a Library folder is saved.
 
 ## How to get to it (user POV)

@@ -24,6 +24,10 @@ export interface SetupStatus {
   authMode?: string
   proxied?: boolean
   access?: SetupAccess
+  /** Changes with every start of the server. Tells whether another address is this same one. */
+  instance?: string
+  /** The saved address where passkeys work. */
+  secureUrl?: string | null
 }
 
 export interface InterfaceInfo {
@@ -88,8 +92,9 @@ export async function getRepoSyncStatus(): Promise<RepoSyncStatus> {
   return data
 }
 
-export async function completeSetup(): Promise<{ token: string }> {
-  const { data } = await setupApi.post('/complete')
+/** Without a passkey, signing in takes a one-time code until one is added. */
+export async function completeSetup(withoutPasskey = false): Promise<{ token: string }> {
+  const { data } = await setupApi.post('/complete', withoutPasskey ? { withoutPasskey } : undefined)
   return data
 }
 

@@ -86,13 +86,21 @@ struct SignInCodeServiceTests {
     @Test func `addresses carry the saved name first and the port in use`() {
         #expect(
             SignInCodeService.addresses(
+                secureUrl: nil,
                 deviceUrl: "studio.tail1234.ts.net", hosts: ["192.168.1.20"], port: 8_080,
             ) == ["https://studio.tail1234.ts.net", "http://192.168.1.20:8080"],
         )
         #expect(
             SignInCodeService.addresses(
+                secureUrl: nil,
                 deviceUrl: "192.168.1.20", hosts: ["192.168.1.20"], port: 7_777,
             ) == ["http://192.168.1.20:7777"],
+        )
+        #expect(
+            SignInCodeService.addresses(
+                secureUrl: "https://bark.example.com",
+                deviceUrl: nil, hosts: ["192.168.1.20"], port: 7_777,
+            ) == ["https://bark.example.com", "http://192.168.1.20:7777"],
         )
     }
 
