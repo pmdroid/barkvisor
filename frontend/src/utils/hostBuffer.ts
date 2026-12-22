@@ -8,9 +8,10 @@ export function hostCPUReserve(hostCpuCount: number): number {
   return HOST_CPU_RESERVE
 }
 
-export function vmCpuCap(hostCpuCount: number): number {
-  const host = typeof hostCpuCount === 'number' && hostCpuCount >= 1 ? hostCpuCount : 1
-  return Math.max(1, host - hostCPUReserve(host))
+/** Null means the Device has not answered yet, so there is no limit to apply. */
+export function vmCpuCap(hostCpuCount: number | null | undefined): number | null {
+  if (typeof hostCpuCount !== 'number' || hostCpuCount < 1) return null
+  return Math.max(1, hostCpuCount - hostCPUReserve(hostCpuCount))
 }
 
 export function vmMemoryCapMB(hostMemoryMB: number | null | undefined): number | null {
@@ -32,18 +33,54 @@ export const SIZE_PRESETS: SizePreset[] = [
   { id: 'large', label: 'Large', cpu: 8, memGB: 16, diskGB: 128 },
 ]
 
-export function clampPreset(preset: SizePreset, cpuCap: number, memCapMB: number | null): SizePreset {
-  const memCapGB = memCapMB != null ? Math.floor(memCapMB / 1024) : preset.memGB
+/** Whole GB when there is room for one, otherwise steps of 128 MB. */
+function clampMemGB(memGB: number, memCapMB: number | null): number {
+  if (memCapMB == null || memGB * 1024 <= memCapMB) return memGB
+  if (memCapMB >= 1024) return Math.floor(memCapMB / 1024)
+  return Math.max(128, Math.floor(memCapMB / 128) * 128) / 1024
+}
+
+export function clampPreset(
+  preset: SizePreset,
+  cpuCap: number | null,
+  memCapMB: number | null,
+): SizePreset {
   return {
     ...preset,
-    cpu: Math.min(preset.cpu, cpuCap),
-    memGB: Math.min(preset.memGB, Math.max(1, memCapGB)),
+    cpu: cpuCap != null ? Math.min(preset.cpu, cpuCap) : preset.cpu,
+    memGB: clampMemGB(preset.memGB, memCapMB),
     diskGB: preset.diskGB,
   }
 }
 
-export function availableSizePresets(cpuCap: number, memCapMB: number | null): SizePreset[] {
-  return SIZE_PRESETS.map((preset) => clampPreset(preset, cpuCap, memCapMB))
+export const RECOMMENDED_PRESET_ID = 'recommended'
+
+/** The size a Template asks for, offered beside the three fixed sizes. */
+export function templateSizePreset(template: {
+  cpuCount: number
+  memoryMB: number
+  diskSizeGB: number
+}): SizePreset {
+  return {
+    id: RECOMMENDED_PRESET_ID,
+    label: 'Recommended',
+    cpu: template.cpuCount,
+    memGB: template.memoryMB / 1024,
+    diskGB: template.diskSizeGB,
+  }
+}
+
+export function availableSizePresets(
+  cpuCap: number | null,
+  memCapMB: number | null,
+  recommended: SizePreset | null = null,
+): SizePreset[] {
+  const presets = recommended ? [recommended, ...SIZE_PRESETS] : SIZE_PRESETS
+  return presets.map((preset) => clampPreset(preset, cpuCap, memCapMB))
+}
+
+export function memoryLabel(memGB: number): string {
+  return memGB < 1 ? `${Math.round(memGB * 1024)} MB` : `${memGB} GB`
 }
 
 export function presetMatches(cpu: number, memGB: number, preset: SizePreset): boolean {

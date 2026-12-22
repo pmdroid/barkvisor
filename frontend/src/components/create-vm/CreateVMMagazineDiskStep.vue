@@ -76,7 +76,7 @@ function pickRaw(path: string, attachable: boolean, event: Event) {
           @click.stop
           @change="emit('update:diskSizeGB', Math.max(1, Math.round(Number(($event.target as HTMLInputElement).value)) || 1))"
         />
-        <span>From the {{ selectedPresetLabel }} preset</span>
+        <span v-if="selectedPresetLabel">From the {{ selectedPresetLabel }} size</span>
       </div>
     </div>
 

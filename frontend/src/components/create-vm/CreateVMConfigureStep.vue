@@ -4,7 +4,7 @@ import AppSelect from '../ui/AppSelect.vue'
 import CreateVMCustomImage from './CreateVMCustomImage.vue'
 import type { DevicePickOption } from '../../utils/deviceCompatibility'
 import type { TemplateInput } from '../../api/types'
-import type { SizePreset } from '../../utils/hostBuffer'
+import { memoryLabel, type SizePreset } from '../../utils/hostBuffer'
 import { hostnameFromVMName } from '../../utils/hostnameFromVMName'
 import { apiErrorMessage } from '../../api/errors'
 
@@ -261,7 +261,7 @@ function deviceLine(option: DevicePickOption): string {
         @click="emit('update:selectedPresetId', preset.id)"
       >
         <b>{{ preset.label }}</b>
-        <span>{{ preset.cpu }} CPU · {{ preset.memGB }} GB · {{ preset.diskGB }} GB</span>
+        <span>{{ preset.cpu }} CPU · {{ memoryLabel(preset.memGB) }} · {{ preset.diskGB }} GB</span>
       </button>
     </div>
 
@@ -462,7 +462,7 @@ input, select, textarea {
 .mag-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
 .mag-dot.ok { background: var(--green); }
 .mag-dot.off { background: var(--mag-dim); }
-.mag-sizes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.mag-sizes { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
 .mag-size {
   border: 1px solid var(--mag-line);
   border-radius: 2px;

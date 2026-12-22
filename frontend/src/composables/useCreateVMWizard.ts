@@ -37,6 +37,9 @@ import {
 } from '../utils/deviceCompatibility'
 import {
   availableSizePresets,
+  presetMatches,
+  RECOMMENDED_PRESET_ID,
+  templateSizePreset,
   vmCpuCap,
   vmMemoryCapMB,
   type SizePreset,
@@ -150,9 +153,11 @@ export function useCreateVMWizard(
 
   const hostArch = computed(() => pickedCaps.value.hostArch)
   const guestTypes = computed(() => pickedCaps.value.guestTypes ?? [])
+  /** Null until the picked Device has answered; the placeholder says 1 core. */
   const hostCpuCount = computed(() => {
+    if (!pickedHostArchKnown.value) return null
     const n = pickedCaps.value.hostCpuCount
-    return typeof n === 'number' && n >= 1 ? n : 1
+    return typeof n === 'number' && n >= 1 ? n : null
   })
   const hostMemoryMB = computed(() => {
     const n = pickedCaps.value.maxMemoryMB
@@ -294,14 +299,28 @@ export function useCreateVMWizard(
   const imagePin = useCreateVMImagePin({ hostArch })
 
   const sizePresets = computed(() =>
-    availableSizePresets(vmCpuCapValue.value, vmMemCapMB.value),
+    availableSizePresets(
+      vmCpuCapValue.value,
+      vmMemCapMB.value,
+      galleryKind.value === 'template' && selectedTemplate.value
+        ? templateSizePreset(selectedTemplate.value)
+        : null,
+    ),
   )
 
   const selectedPreset = computed(() =>
     sizePresets.value.find((p) => p.id === selectedPresetId.value)
-    || sizePresets.value[1]
+    || sizePresets.value.find((p) => p.id === 'medium')
     || sizePresets.value[0],
   )
+
+  /** Empty once cores or memory were changed by hand, so no card claims them. */
+  const activePresetId = computed(() =>
+    presetMatches(cpuCount.value, memoryMB.value / 1024, selectedPreset.value)
+      ? selectedPreset.value.id
+      : '',
+  )
+  const diskFollowsPreset = computed(() => diskSizeGB.value === selectedPreset.value.diskGB)
 
   const deviceOptions = computed<DevicePickOption[]>(() => {
     const rows = devicesStore.devices
@@ -381,11 +400,25 @@ export function useCreateVMWizard(
     tpmOverride.value = on
   }
 
+  let appliedSize: { cpu: number; memoryMB: number; diskGB: number } | null = null
+
   function applyPreset(preset: SizePreset) {
     selectedPresetId.value = preset.id
     cpuCount.value = preset.cpu
     memoryMB.value = preset.memGB * 1024
     diskSizeGB.value = preset.diskGB
+    appliedSize = { cpu: preset.cpu, memoryMB: preset.memGB * 1024, diskGB: preset.diskGB }
+  }
+
+  /** The picked size follows the Device's limits, up as well as down. Values changed by hand stay. */
+  function reapplyPickedSize() {
+    const preset = sizePresets.value.find((p) => p.id === selectedPresetId.value)
+    if (!appliedSize || !preset) return
+    const next = { cpu: preset.cpu, memoryMB: preset.memGB * 1024, diskGB: preset.diskGB }
+    if (cpuCount.value === appliedSize.cpu) cpuCount.value = next.cpu
+    if (memoryMB.value === appliedSize.memoryMB) memoryMB.value = next.memoryMB
+    if (diskSizeGB.value === appliedSize.diskGB) diskSizeGB.value = next.diskGB
+    appliedSize = next
   }
 
   function applySizeFromPresetId(id: string) {
@@ -417,9 +450,7 @@ export function useCreateVMWizard(
     selectedTemplateSlug.value = template.slug
     osType.value = 'linux'
     name.value = defaultVMNameFromLabel(template.name)
-    const medium = sizePresets.value.find((p) => p.id === 'medium') || sizePresets.value[0]
-    if (medium) applyPreset(medium)
-    diskSizeGB.value = template.diskSizeGB
+    applySizeFromPresetId(RECOMMENDED_PRESET_ID)
     uefi.value = true
     tpmOverride.value = null
     seedTemplateInputs(template)
@@ -433,7 +464,7 @@ export function useCreateVMWizard(
     name.value = 'Windows 11'
     selectedImageId.value = ''
     mode.value = 'iso'
-    applyPreset(sizePresets.value.find((p) => p.id === 'medium') || sizePresets.value[0])
+    applySizeFromPresetId('medium')
     uefi.value = true
     tpmOverride.value = true
     step.value = 2
@@ -448,15 +479,17 @@ export function useCreateVMWizard(
     name.value = defaultVMNameFromLabel('Custom VM')
     selectedImageId.value = ''
     mode.value = 'iso'
-    applyPreset(sizePresets.value.find((p) => p.id === 'medium') || sizePresets.value[0])
+    applySizeFromPresetId('medium')
     uefi.value = true
     tpmOverride.value = null
     step.value = 2
     void enterConfigure()
   }
 
+  watch(sizePresets, reapplyPickedSize)
+
   watch(vmCpuCapValue, (cap) => {
-    if (cpuCount.value > cap) cpuCount.value = cap
+    if (cap != null && cpuCount.value > cap) cpuCount.value = cap
   })
 
   watch(vmMemCapMB, (cap) => {
@@ -501,7 +534,7 @@ export function useCreateVMWizard(
   )
 
   const atResourceCap = computed(() =>
-    cpuCount.value >= vmCpuCapValue.value
+    (vmCpuCapValue.value != null && cpuCount.value >= vmCpuCapValue.value)
     || (vmMemCapMB.value != null && memoryMB.value >= vmMemCapMB.value),
   )
 
@@ -513,11 +546,13 @@ export function useCreateVMWizard(
     `${deviceLabel.value} keeps 2 cores and 4 GB for itself.`,
   )
 
-  const leftoverCores = computed(() => Math.max(0, hostCpuCount.value - cpuCount.value))
+  const leftoverCores = computed(() => Math.max(0, (hostCpuCount.value ?? 0) - cpuCount.value))
   const leftoverMemGB = computed(() => Math.max(0, Math.round((hostMemoryMB.value ?? memoryMB.value) / 1024) - Math.round(memoryMB.value / 1024)))
 
   const leftoverText = computed(() =>
-    `${deviceLabel.value} keeps <b>${leftoverCores.value} cores</b> and <b>${leftoverMemGB.value} GB</b>.`,
+    hostCpuCount.value == null
+      ? ''
+      : `${deviceLabel.value} keeps <b>${leftoverCores.value} cores</b> and <b>${leftoverMemGB.value} GB</b>.`,
   )
 
   const sharedLeftoverText = computed(() =>
@@ -845,7 +880,7 @@ export function useCreateVMWizard(
         }
         return cpuCount.value >= 1
           && memoryMB.value >= 128
-          && cpuCount.value <= vmCpuCapValue.value
+          && (vmCpuCapValue.value == null || cpuCount.value <= vmCpuCapValue.value)
           && (vmMemCapMB.value == null || memoryMB.value <= vmMemCapMB.value)
       case 'Disk':
         if (diskSource.value === 'existing') return !!existingDiskId.value
@@ -1127,6 +1162,8 @@ export function useCreateVMWizard(
     sizePresets,
     selectedPresetId,
     selectedPreset,
+    activePresetId,
+    diskFollowsPreset,
     applySizeFromPresetId,
     leftoverText,
     sharedLeftoverText,
