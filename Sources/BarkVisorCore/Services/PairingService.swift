@@ -186,6 +186,7 @@ public enum PairingService {
         public var now: Date
         public var jwtSecret: String?
         public var adminUser: PairingAdminUser?
+        public var passkeys: [PairingPasskey]
 
         public init(
             dataDir: URL,
@@ -194,6 +195,7 @@ public enum PairingService {
             now: Date = Date(),
             jwtSecret: String? = nil,
             adminUser: PairingAdminUser? = nil,
+            passkeys: [PairingPasskey] = [],
         ) {
             self.dataDir = dataDir
             self.issuerHostId = issuerHostId
@@ -201,6 +203,7 @@ public enum PairingService {
             self.now = now
             self.jwtSecret = jwtSecret
             self.adminUser = adminUser
+            self.passkeys = passkeys
         }
     }
 
@@ -384,6 +387,23 @@ public enum PairingService {
         )
     }
 
+    /// Every passkey of the admin that ``loadAdminUser(db:)`` returned, oldest first.
+    public static func loadPasskeys(userId: String, db: DatabasePool) throws -> [PairingPasskey] {
+        try db.read { db in
+            try PasskeyCredential
+                .filter(PasskeyCredential.Columns.userId == userId)
+                .order(PasskeyCredential.Columns.createdAt.asc)
+                .fetchAll(db)
+                .map { row in
+                    PairingPasskey(
+                        id: row.id, credentialId: row.credentialId, publicKey: row.publicKey,
+                        signCount: row.signCount, name: row.name, createdAt: row.createdAt,
+                        transports: row.transports,
+                    )
+                }
+        }
+    }
+
     public static func resolveJoinPayload(_ request: PairingJoinRequest) throws -> PairingPayload {
         // QR host/port/agentPort are the out-of-band redeem target.
         // Typed host/port on the non-QR path would let an unauthenticated
@@ -466,6 +486,7 @@ public enum PairingService {
         let identity = PairingSharedIdentity(
             jwtSecret: secret,
             adminUser: admin,
+            passkeys: input.passkeys.isEmpty ? nil : input.passkeys,
         )
         do {
             copy.identitySeal = try PairingIdentitySealing.seal(
