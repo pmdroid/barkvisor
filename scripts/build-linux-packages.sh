@@ -157,28 +157,24 @@ build_tar() {
 #!/usr/bin/env bash
 # Install staged BarkVisor tree onto this host (root).
 set -euo pipefail
-stop_combined_listener() {
-  main_pid="$(systemctl show -p MainPID --value barkvisor.service 2>/dev/null || true)"
-  pid=$$
-  while [ -n "$pid" ] && [ "$pid" != "0" ] && [ "$pid" != "1" ]; do
-    if [ -n "$main_pid" ] && [ "$pid" = "$main_pid" ]; then
-      systemd-run --collect --unit="barkvisor-split-$$" /bin/sh -c '
-        while [ -e "/proc/$1" ]; do sleep 1; done
-        systemctl stop barkvisor.service || exit 1
-        if ! systemctl restart barkvisor-daemon.service barkvisor-server.service ||
-           ! systemctl is-active --quiet barkvisor-daemon.service ||
-           ! systemctl is-active --quiet barkvisor-server.service; then
-          systemctl stop barkvisor-daemon.service barkvisor-server.service >/dev/null 2>&1 || true
-          systemctl start barkvisor.service
-          exit 1
-        fi
-      ' sh "$$" >/dev/null || return 1
-      systemctl disable barkvisor.service >/dev/null 2>&1 || true
-      return 0
+# Builds of main after alpha.13 ran barkvisor-daemon and barkvisor-server.
+# Remove both and set was_split=1 if they were in use, so the caller starts
+# barkvisor.service in their place.
+retire_split_services() {
+  was_split=0
+  for unit in barkvisor-server.service barkvisor-daemon.service; do
+    if [ -L "/etc/systemd/system/multi-user.target.wants/$unit" ] || systemctl is-active --quiet "$unit"; then
+      was_split=1
     fi
-    pid="$(awk '/^PPid:/ { print $2; exit }' "/proc/${pid}/status" 2>/dev/null || true)"
+    systemctl stop "$unit" >/dev/null 2>&1 || true
+    systemctl disable "$unit" >/dev/null 2>&1 || true
+    rm -f "/etc/systemd/system/multi-user.target.wants/$unit" \
+      "/etc/systemd/system/${unit}.d/disk.conf" \
+      "/usr/lib/systemd/system/$unit"
+    rmdir "/etc/systemd/system/${unit}.d" 2>/dev/null || true
+    systemctl reset-failed "$unit" >/dev/null 2>&1 || true
   done
-  systemctl disable --now barkvisor.service >/dev/null 2>&1 || true
+  systemctl daemon-reload >/dev/null 2>&1 || true
 }
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT_TREE="$HERE/root"
@@ -191,37 +187,25 @@ fi
 getent group kvm >/dev/null 2>&1 && usermod -aG kvm barkvisor || true
 if getent group disk >/dev/null 2>&1; then
   usermod -aG disk barkvisor || true
-  for unit in barkvisor-daemon.service barkvisor-agent.service; do
+  for unit in barkvisor.service barkvisor-agent.service; do
     mkdir -p /etc/systemd/system/${unit}.d
     printf '%s\n' '[Service]' 'SupplementaryGroups=disk' \
       >/etc/systemd/system/${unit}.d/disk.conf
   done
 fi
-schema_file=/var/lib/barkvisor/schema-version
-if [ -f "$schema_file" ]; then
-  on_disk=$(tr -cd '0-9' < "$schema_file" || true)
-  if [ -n "$on_disk" ] && [ "$on_disk" -gt 1 ]; then
-    echo "unsupported downgrade: schema $on_disk" >&2
-    exit 1
-  fi
-fi
 install -d -o barkvisor -g barkvisor -m 0755 /var/lib/barkvisor /var/run/barkvisor
-if [ ! -f "$schema_file" ]; then
-  printf '1\n' > "$schema_file"
-  chown barkvisor:barkvisor "$schema_file" 2>/dev/null || true
-fi
 install -d -m 0755 /etc/qemu
 if command -v systemctl >/dev/null 2>&1; then
   systemctl daemon-reload
-  stop_combined_listener
-  systemctl enable barkvisor-daemon.service
-  systemctl enable barkvisor-server.service
-  systemctl try-restart barkvisor-daemon.service >/dev/null 2>&1 || true
-  systemctl try-restart barkvisor-server.service >/dev/null 2>&1 || true
-  systemctl start barkvisor-daemon.service >/dev/null 2>&1 || true
-  systemctl start barkvisor-server.service >/dev/null 2>&1 || true
+  retire_split_services
+  systemctl enable barkvisor.service
+  if [ "$was_split" = 1 ]; then
+    systemctl start barkvisor.service >/dev/null 2>&1 || true
+  else
+    systemctl try-restart barkvisor.service >/dev/null 2>&1 || true
+  fi
   systemctl try-restart barkvisor-agent.service >/dev/null 2>&1 || true
-  echo "Start with: systemctl start barkvisor-daemon.service barkvisor-server.service"
+  echo "Start with: systemctl start barkvisor.service"
   echo "API-only Device: systemctl enable --now barkvisor-agent.service"
 fi
 echo "Installed. UI: http://$(hostname -I 2>/dev/null | awk '{print $1}'):7777"

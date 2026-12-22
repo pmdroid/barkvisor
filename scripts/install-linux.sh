@@ -37,8 +37,6 @@ SHARE_DST="${PREFIX}/share/barkvisor"
 FRONTEND_DST="${SHARE_DST}/frontend/dist"
 COMPAT_DST="${PREFIX}/lib/barkvisor/compat"
 UNIT_DST="/usr/local/lib/systemd/system/barkvisor.service"
-DAEMON_UNIT_DST="/usr/local/lib/systemd/system/barkvisor-daemon.service"
-SERVER_UNIT_DST="/usr/local/lib/systemd/system/barkvisor-server.service"
 AGENT_UNIT_DST="/usr/local/lib/systemd/system/barkvisor-agent.service"
 ENV_DIR="/etc/barkvisor"
 ENV_FILE="${ENV_DIR}/barkvisor.env"
@@ -51,6 +49,22 @@ run() {
   else
     "$@"
   fi
+}
+
+# Builds of main after alpha.13 ran barkvisor-daemon and barkvisor-server.
+# Remove both before the single service is enabled.
+retire_split_services() {
+  local unit
+  for unit in barkvisor-server.service barkvisor-daemon.service; do
+    systemctl stop "$unit" >/dev/null 2>&1 || true
+    systemctl disable "$unit" >/dev/null 2>&1 || true
+    rm -f "/etc/systemd/system/multi-user.target.wants/$unit" \
+      "/etc/systemd/system/${unit}.d/disk.conf" \
+      "/usr/local/lib/systemd/system/$unit"
+    rmdir "/etc/systemd/system/${unit}.d" 2>/dev/null || true
+    systemctl reset-failed "$unit" >/dev/null 2>&1 || true
+  done
+  systemctl daemon-reload >/dev/null 2>&1 || true
 }
 
 need_root() {
@@ -152,15 +166,6 @@ else
   barkvisor_ensure_swift_compat || true
 fi
 
-schema_file="${DATA_DIR}/schema-version"
-if [[ -f "$schema_file" ]]; then
-  on_disk="$(tr -cd '0-9' < "$schema_file" || true)"
-  if [[ -n "$on_disk" && "$on_disk" -gt 1 ]]; then
-    echo "unsupported downgrade: schema $on_disk" >&2
-    exit 1
-  fi
-fi
-
 if [[ "$DRY_RUN" == "1" ]]; then
   echo "DRY_RUN: create system user barkvisor if missing"
   echo "DRY_RUN: usermod -aG kvm barkvisor (if group exists)"
@@ -173,7 +178,7 @@ else
   getent group vfio &>/dev/null && usermod -aG vfio barkvisor || true
   if getent group disk &>/dev/null; then
     usermod -aG disk barkvisor || true
-    for unit in barkvisor-daemon.service barkvisor-agent.service; do
+    for unit in barkvisor.service barkvisor-agent.service; do
       mkdir -p /etc/systemd/system/${unit}.d
       printf '%s\n' '[Service]' 'SupplementaryGroups=disk' \
         >/etc/systemd/system/${unit}.d/disk.conf
@@ -185,9 +190,6 @@ else
   fi
   if [[ -d "$COMPAT_DST" ]]; then
     chown -R root:root "$COMPAT_DST"
-  fi
-  if [[ ! -f "$schema_file" ]]; then
-    printf '1\n' > "$schema_file"
   fi
 fi
 
@@ -220,29 +222,39 @@ EOF
 fi
 
 run install -m 0644 "$ROOT/Resources/barkvisor.service" "$UNIT_DST"
-run install -m 0644 "$ROOT/Resources/barkvisor-daemon.service" "$DAEMON_UNIT_DST"
-run install -m 0644 "$ROOT/Resources/barkvisor-server.service" "$SERVER_UNIT_DST"
 run install -m 0644 "$ROOT/Resources/barkvisor-agent.service" "$AGENT_UNIT_DST"
+
+if [[ "$SKIP_FRONTEND" == "1" ]]; then
+  ENABLE_UNIT="barkvisor-agent.service"
+  DISABLE_UNIT="barkvisor.service"
+else
+  ENABLE_UNIT="barkvisor.service"
+  DISABLE_UNIT="barkvisor-agent.service"
+fi
 
 if [[ "$DRY_RUN" == "1" ]]; then
   echo "DRY_RUN: systemctl daemon-reload"
-  echo "DRY_RUN: systemctl disable --now barkvisor.service || true"
-  echo "DRY_RUN: systemctl enable barkvisor-daemon.service barkvisor-server.service"
-  echo "DRY_RUN: systemctl start barkvisor-daemon.service || true"
-  echo "DRY_RUN: systemctl start barkvisor-server.service || true"
-else
-  systemctl daemon-reload
-  systemctl disable --now barkvisor.service >/dev/null 2>&1 || true
-  systemctl enable barkvisor-daemon.service
-  systemctl enable barkvisor-server.service
+  echo "DRY_RUN: remove barkvisor-daemon.service and barkvisor-server.service if present"
+  echo "DRY_RUN: systemctl disable --now $DISABLE_UNIT || true"
   if [[ "$SKIP_START" != "1" ]]; then
-    systemctl try-restart barkvisor-daemon.service || true
-    systemctl try-restart barkvisor-server.service || true
-    systemctl start barkvisor-daemon.service || true
-    systemctl start barkvisor-server.service || true
+    echo "DRY_RUN: systemctl enable --now $ENABLE_UNIT"
+    echo "DRY_RUN: systemctl status $ENABLE_UNIT"
+  else
+    echo "DRY_RUN: SKIP_START=1 — would not enable/start"
+  fi
+else
+  retire_split_services
+  systemctl disable --now "$DISABLE_UNIT" >/dev/null 2>&1 || true
+  if systemctl is-active --quiet "$ENABLE_UNIT"; then
+    systemctl try-restart "$ENABLE_UNIT" || true
+  elif [[ "$SKIP_START" != "1" ]]; then
+    systemctl enable --now "$ENABLE_UNIT"
+    systemctl --no-pager --full status "$ENABLE_UNIT" || true
+  else
+    systemctl enable "$ENABLE_UNIT"
+    echo "Installed unit (not started). Start with: systemctl start $ENABLE_UNIT"
   fi
 fi
-ENABLE_UNIT="barkvisor-daemon.service"
 
 HOST_IP="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
 echo

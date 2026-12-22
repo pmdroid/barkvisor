@@ -1,4 +1,4 @@
-Feature: Installed services are BarkDaemon and BarkServer
-  Scenario: enablement, socket permissions, and a rejected downgrade
+Feature: Packages install one BarkVisor service
+  Scenario: one service replaces an earlier daemon and server pair
     When the appliance unit suite runs
     Then the appliance unit suite passes

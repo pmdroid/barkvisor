@@ -95,11 +95,10 @@ struct DaemonRestartIsolationTests {
         #expect(!packaged.contains("SupplementaryGroups=kvm disk"))
         let postinst = try Self.readRepoFile("packaging/linux/debian/postinst")
         #expect(postinst.contains("usermod -aG disk barkvisor"))
-        #expect(postinst.contains("barkvisor-daemon.service barkvisor-agent.service"))
+        #expect(postinst.contains("barkvisor.service barkvisor-agent.service"))
         #expect(postinst.contains("${unit}.d/disk.conf"))
         #expect(postinst.contains("SupplementaryGroups=disk"))
-        #expect(postinst.contains("try-restart barkvisor-daemon.service"))
-        #expect(postinst.contains("try-restart barkvisor-server.service"))
+        #expect(postinst.contains("try-restart barkvisor.service"))
         #expect(postinst.contains("try-restart barkvisor-agent.service"))
         let agent = try Self.readRepoFile("packaging/linux/barkvisor-agent.service")
         #expect(agent.contains("KillMode=process"))
@@ -146,7 +145,7 @@ struct DaemonRestartIsolationTests {
     }
 
     @Test func `launchd does not reap the process group`() throws {
-        let text = try Self.readRepoFile("Resources/dev.barkvisor.daemon.plist")
+        let text = try Self.readRepoFile("Resources/dev.barkvisor.plist")
         #expect(text.contains("AbandonProcessGroup"))
         #expect(text.contains("<true/>"))
         let homebrew = try Self.readRepoFile("packaging/homebrew/homebrew.mxcl.barkvisor.plist")

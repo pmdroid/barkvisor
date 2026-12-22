@@ -1,8 +1,16 @@
 import Foundation
 import Testing
-@testable import BarkVisorCore
 
+/// Installers ship one BarkVisor service and clean up after builds that ran two.
 struct ApplianceUnitTests {
+    private static let linuxHooks = [
+        "packaging/linux/debian/postinst",
+        "packaging/linux/rpm/barkvisor.spec.in",
+        "packaging/linux/arch/barkvisor.install",
+        "scripts/build-linux-packages.sh",
+        "scripts/install-linux.sh",
+    ]
+
     private var repoRoot: URL {
         URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
@@ -14,56 +22,55 @@ struct ApplianceUnitTests {
         try String(contentsOf: repoRoot.appendingPathComponent(relative), encoding: .utf8)
     }
 
-    @Test func `package enables daemon and server and rejects A downgrade before chown`() throws {
-        for relative in [
-            "packaging/linux/debian/postinst",
-            "packaging/linux/rpm/barkvisor.spec.in",
-            "packaging/linux/arch/barkvisor.install",
-            "scripts/install-linux.sh",
-            "scripts/build-linux-packages.sh",
-            "packaging/homebrew/postinstall.sh",
-            "scripts/pkg-service-handoff.sh",
-        ] {
-            let script = try read(relative)
-            #expect(script.contains("schema-version"), "\(relative)")
-            #expect(!script.contains("systemctl enable barkvisor.service"), "\(relative)")
-            if !relative.contains("homebrew/postinstall.sh") {
-                #expect(script.contains("barkvisor-daemon"), "\(relative)")
-                #expect(script.contains("barkvisor-server"), "\(relative)")
-            }
-            let schema = try #require(script.range(of: "schema-version"))
-            if let chown = script.range(of: "chown") ?? script.range(of: "chgrp") ?? script.range(of: "install -d -o") {
-                #expect(schema.lowerBound < chown.lowerBound, "\(relative)")
-            }
+    @Test func `packages contain no daemon or server service files`() throws {
+        for folder in ["Resources", "packaging/linux", "packaging/homebrew"] {
+            let names = try FileManager.default
+                .contentsOfDirectory(atPath: repoRoot.appendingPathComponent(folder).path)
+            #expect(names.filter {
+                $0.contains("barkvisor-daemon") || $0.contains("barkvisor-server")
+                    || $0.contains("barkvisor.daemon") || $0.contains("barkvisor.server")
+            } == [], "\(folder)")
         }
-        let formula = try read("packaging/homebrew/barkvisor.rb")
-        #expect(formula.contains("homebrew.mxcl.barkvisor-daemon"))
-        #expect(formula.contains("homebrew.mxcl.barkvisor-server"))
-        let postinst = try read("packaging/linux/debian/postinst")
-        #expect(postinst.contains("systemctl enable barkvisor-daemon.service"))
-        #expect(postinst.contains("systemctl enable barkvisor-server.service"))
-        #expect(postinst.contains("systemctl disable barkvisor.service"))
-        let stopped = try #require(postinst.range(of: "systemctl disable --now barkvisor.service"))
-        let enabled = try #require(postinst.range(of: "systemctl enable barkvisor-daemon.service"))
-        #expect(stopped.lowerBound < enabled.lowerBound)
-        #expect(postinst.contains("systemctl start barkvisor-server.service"))
-        let daemon = try read("packaging/linux/barkvisor-daemon.service")
-        let server = try read("packaging/linux/barkvisor-server.service")
-        #expect(daemon.contains("User=root"))
-        #expect(daemon.contains("RuntimeDirectoryMode=0750"))
-        #expect(server.contains("User=barkvisor"))
-        #expect(server.contains("InaccessiblePaths=-/var/lib/barkvisor"))
-        #expect(!server.contains("ReadWritePaths=/var/lib/barkvisor "))
-        #expect(server.contains("InaccessiblePaths=-/var/lib/barkvisor -/run/docker.sock"))
-        #expect(!ApplianceUnits.allowsDowngrade(onDiskSchema: 2))
-        #expect(ApplianceUnits.allowsDowngrade(onDiskSchema: 1))
-        #expect(ApplianceUnits.allowsDowngrade(onDiskSchema: nil))
-        #expect(ApplianceUnits.doctorLine.contains("barkvisor-daemon"))
-        #expect(ApplianceUnits.doctorLine.contains("barkvisor-server"))
+        let stage = try read("scripts/lib/linux-package-stage.sh")
+        #expect(stage.contains("barkvisor.service"))
+        #expect(!stage.contains("barkvisor-daemon"))
+        #expect(!stage.contains("barkvisor-server"))
+    }
+
+    @Test func `linux hooks remove the two services before enabling one`() throws {
+        for relative in Self.linuxHooks {
+            let script = try read(relative)
+            let units = "for unit in barkvisor-server.service barkvisor-daemon.service; do"
+            #expect(script.contains(units), "\(relative)")
+            #expect(script.contains("systemctl disable \"$unit\""), "\(relative)")
+            #expect(script.contains("multi-user.target.wants/$unit"), "\(relative)")
+            for verb in ["enable", "enable --now", "start", "restart", "try-restart"] {
+                #expect(!script.contains("systemctl \(verb) barkvisor-daemon"), "\(relative)")
+                #expect(!script.contains("systemctl \(verb) barkvisor-server"), "\(relative)")
+            }
+            let call = try #require(script.range(of: "\n *retire_split_services\n", options: .regularExpression))
+            let enable = try #require(script.range(
+                of: "systemctl enable (barkvisor.service|--now \"\\$ENABLE_UNIT\")",
+                options: .regularExpression,
+                range: call.upperBound ..< script.endIndex,
+            ))
+            #expect(call.upperBound <= enable.lowerBound, "\(relative)")
+        }
+    }
+
+    @Test func `macos postinstall unloads the two jobs before loading one`() throws {
+        let script = try read("scripts/postinstall.sh")
+        let unload = try #require(script.range(of: "for label in dev.barkvisor.server dev.barkvisor.daemon dev.barkvisor; do"))
+        let load = try #require(script.range(of: "launchctl bootstrap system /Library/LaunchDaemons/dev.barkvisor.plist"))
+        #expect(unload.upperBound < load.lowerBound)
+        #expect(script.contains("rm -f /Library/LaunchDaemons/dev.barkvisor.daemon.plist"))
+        #expect(script.contains("rm -f /Library/LaunchDaemons/dev.barkvisor.server.plist"))
+    }
+
+    @Test func `deb upgrade does not stop the service that runs dpkg`() throws {
         let prerm = try read("packaging/linux/debian/prerm")
         let upgrade = try #require(prerm.range(of: "upgrade)"))
         let remove = try #require(prerm.range(of: "remove|deconfigure"))
-        let upgradeBody = String(prerm[upgrade.upperBound ..< remove.lowerBound])
-        #expect(!upgradeBody.contains("stop barkvisor-daemon.service"))
+        #expect(!prerm[upgrade.upperBound ..< remove.lowerBound].contains("stop_units"))
     }
 }

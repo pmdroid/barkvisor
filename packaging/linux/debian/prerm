@@ -15,8 +15,6 @@ stop_agent() {
 stop_units() {
   if command -v systemctl >/dev/null 2>&1; then
     systemctl stop barkvisor.service >/dev/null 2>&1 || true
-    systemctl stop barkvisor-daemon.service >/dev/null 2>&1 || true
-    systemctl stop barkvisor-server.service >/dev/null 2>&1 || true
     systemctl stop barkvisor-agent.service >/dev/null 2>&1 || true
   fi
 }

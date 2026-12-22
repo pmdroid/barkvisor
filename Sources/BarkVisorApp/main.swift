@@ -419,6 +419,7 @@ struct DaemonCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "daemon",
         abstract: "Run BarkDaemon on the local management socket.",
+        shouldDisplay: false,
     )
 
     func run() async throws {
@@ -441,6 +442,7 @@ struct ServerCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "server",
         abstract: "Run BarkServer. Refuses root and does not open the management database.",
+        shouldDisplay: false,
     )
 
     func run() async throws {

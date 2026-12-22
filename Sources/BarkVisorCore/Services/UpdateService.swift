@@ -90,11 +90,7 @@ public enum AppliancePackageInstaller {
                 fixDependsExecutable: "/usr/bin/apt-get",
                 fixDependsArguments: ["-f", "install", "-y"],
                 restartExecutable: "/bin/systemctl",
-                restartArguments: [
-                    "restart",
-                    "barkvisor-daemon.service",
-                    "barkvisor-server.service",
-                ],
+                restartArguments: ["restart", "barkvisor.service"],
             )
         case .pkg:
             PackageInstallPlan(
@@ -102,6 +98,7 @@ public enum AppliancePackageInstaller {
                 installArguments: ["-pkg", packagePath, "-target", "/"],
                 fixDependsExecutable: nil,
                 fixDependsArguments: [],
+                // The package's own postinstall reloads dev.barkvisor.
                 restartExecutable: nil,
                 restartArguments: [],
             )

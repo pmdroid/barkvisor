@@ -313,7 +313,7 @@ struct LocalManagementBoundaryTests {
         #expect(inherited.uid == 0)
     }
 
-    @Test func `packaged units keep the appliance service and split identities`() throws {
+    @Test func `packaged appliance service runs the combined command`() throws {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
@@ -324,55 +324,6 @@ struct LocalManagementBoundaryTests {
         )
         #expect(appliance.contains("ExecStart=/usr/local/bin/barkvisor\n"))
         #expect(appliance.contains("User=root"))
-        for relative in [
-            "packaging/linux/barkvisor-daemon.service",
-            "Resources/barkvisor-daemon.service",
-        ] {
-            let unit = try String(contentsOf: root.appendingPathComponent(relative), encoding: .utf8)
-            #expect(unit.contains("User=root"))
-            #expect(unit.contains("ExecStart=/usr/local/bin/barkvisor daemon"))
-            #expect(unit.contains("BARKVISOR_PROCESS_ROLE=bark-daemon"))
-            #expect(!unit.contains("BARKVISOR_PORT"))
-            #expect(unit.contains("KillMode=process"))
-            #expect(unit.contains("-/var/run/docker.sock"))
-            #expect(unit.contains("RuntimeDirectoryMode=0750"))
-        }
-        for relative in [
-            "packaging/linux/barkvisor-server.service",
-            "Resources/barkvisor-server.service",
-        ] {
-            let unit = try String(contentsOf: root.appendingPathComponent(relative), encoding: .utf8)
-            #expect(unit.contains("User=barkvisor"))
-            #expect(!unit.contains("User=root"))
-            #expect(unit.contains("ExecStart=/usr/local/bin/barkvisor server"))
-            #expect(unit.contains("NoNewPrivileges=true"))
-            #expect(unit.contains("PrivateDevices=true"))
-            #expect(unit.contains("InaccessiblePaths=-/var/lib/barkvisor -/run/docker.sock -/var/run/docker.sock -/dev/kvm"))
-            #expect(unit.contains("InaccessiblePaths=-/var/lib/barkvisor"))
-            #expect(!unit.contains("ReadWritePaths=/var/lib/barkvisor "))
-            #expect(!unit.contains("SupplementaryGroups"))
-            #expect(!unit.contains("BARKVISOR_PORT"))
-            #expect(unit.contains("Requires=barkvisor-daemon.service"))
-        }
-        let daemonPlist = try String(
-            contentsOf: root.appendingPathComponent(
-                "packaging/homebrew/homebrew.mxcl.barkvisor-daemon.plist",
-            ),
-            encoding: .utf8,
-        )
-        let serverPlist = try String(
-            contentsOf: root.appendingPathComponent(
-                "packaging/homebrew/homebrew.mxcl.barkvisor-server.plist",
-            ),
-            encoding: .utf8,
-        )
-        #expect(daemonPlist.contains("<string>daemon</string>"))
-        #expect(daemonPlist.contains("AbandonProcessGroup"))
-        #expect(!daemonPlist.contains("<key>UserName</key>"))
-        #expect(serverPlist.contains("<key>UserName</key>"))
-        #expect(serverPlist.contains("<string>barkvisor</string>"))
-        #expect(serverPlist.contains("<string>server</string>"))
-        #expect(!serverPlist.contains("docker.sock"))
     }
 
     #if !os(Windows)

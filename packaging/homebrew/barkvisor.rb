@@ -48,15 +48,10 @@ class Barkvisor < Formula
     (pkgshare/"postinstall").write (buildpath/"packaging/homebrew/postinstall.sh").read
     chmod 0755, pkgshare/"postinstall"
 
-    %w[barkvisor barkvisor-daemon barkvisor-server].each do |label|
-      plist = (buildpath/"packaging/homebrew/homebrew.mxcl.#{label}.plist").read
-      plist = plist.gsub("@PROGRAM@", (opt_bin/"barkvisor").to_s)
-      plist = plist.gsub("@HOMEBREW_PREFIX@", HOMEBREW_PREFIX.to_s)
-      (prefix/"homebrew.mxcl.#{label}.plist").write plist
-      if label == "barkvisor-server"
-        (pkgshare/"homebrew.mxcl.barkvisor-server.plist").write plist
-      end
-    end
+    plist = (buildpath/"packaging/homebrew/homebrew.mxcl.barkvisor.plist").read
+    plist = plist.gsub("@PROGRAM@", (opt_bin/"barkvisor").to_s)
+    plist = plist.gsub("@HOMEBREW_PREFIX@", HOMEBREW_PREFIX.to_s)
+    (prefix/"homebrew.mxcl.barkvisor.plist").write plist
   end
 
   def post_install
@@ -78,7 +73,7 @@ class Barkvisor < Formula
   # Do not set `run` here: brew services would regenerate the plist and drop
   # that key. The keg ships homebrew.mxcl.barkvisor.plist instead.
   service do
-    name macos: "homebrew.mxcl.barkvisor-daemon"
+    name macos: "homebrew.mxcl.barkvisor"
     require_root true
   end
 
@@ -112,11 +107,8 @@ class Barkvisor < Formula
     assert_path_exists bin/"barkvisor-agent"
     assert_path_exists share/"barkvisor/templates.json"
     assert_path_exists libexec/"barkvisor"
-    plist = (prefix/"homebrew.mxcl.barkvisor-daemon.plist").read
+    plist = (prefix/"homebrew.mxcl.barkvisor.plist").read
     assert_match "AbandonProcessGroup", plist
-    server = (prefix/"homebrew.mxcl.barkvisor-server.plist").read
-    assert_match "bark-server", server
-    assert_match "UserName", server
     refute_match "_barkvisor", plist
     refute_match "UserName", plist
     assert_match "BARKVISOR_DATA_DIR", plist
