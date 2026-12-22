@@ -15,6 +15,8 @@ public enum DeviceTrust {
     public enum Source: String, Sendable, Equatable {
         case homeCA = "home-ca"
         case pinned
+        /// Issued by the CA of the Home this Device joined, to that Home itself.
+        case pairedHomeCA = "paired-home-ca"
     }
 
     public enum Reason: String, Sendable, Equatable {

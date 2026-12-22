@@ -405,6 +405,8 @@ public final class HomeMembershipAuthority: @unchecked Sendable {
         }
         ledger.revision += 1
         ledger.members[index].keyFingerprints = [key]
+        // A record without an exchange still accepts the certificate issued for its old key.
+        ledger.members[index].exchangeId = ledger.members[index].exchangeId ?? "key-rotation"
         ledger.members[index].revision = ledger.revision
         ledger.lastSnapshotAt = now.timeIntervalSince1970
         try persistLocked(ledger)
@@ -504,6 +506,64 @@ public final class HomeMembershipAuthority: @unchecked Sendable {
         )
     }
 
+    /// Record a certificate that ``authorizeCertificate(hostId:fingerprint:source:localHostId:now:)``
+    /// allowed on the strength of its issuer, so from now on it is admitted by fingerprint.
+    public func recordReissuedCertificate(
+        hostId: String,
+        fingerprint: String,
+        source: DeviceTrust.Source,
+        now: Date = Date(),
+        pins: PeerPinStore? = nil,
+        writer: MembershipWriter = .daemon,
+    ) throws {
+        try requireDaemon(writer)
+        guard source != .pinned, Self.ledgerExists(dataDir: dataDir) else { return }
+        let target = normalize(hostId)
+        lock.lock()
+        defer { lock.unlock() }
+        var ledger = try loadLocked()
+        guard let position = index(of: target, in: ledger.members),
+              !contains(fingerprint, in: ledger.members[position]),
+              acceptsReissuedCertificate(ledger.members[position], source: source)
+        else { return }
+        let wanted = HomeCertificateRenewal.admittedFingerprints(
+            previous: ledger.members[position].keyFingerprints,
+            superseding: fingerprint,
+            issued: fingerprint,
+        )
+        _ = try applyFingerprintsLocked(
+            wanted,
+            hostId: target,
+            ledger: &ledger,
+            index: position,
+            now: now,
+            pinStore: pins ?? PeerPinStore(dataDir: dataDir),
+        )
+    }
+
+    /// Whether an active record may present a certificate it does not list yet.
+    ///
+    /// - The Home this Device joined reissues its own certificate every year.
+    /// - Releases without a ledger recorded only the certificate a member brought to
+    ///   pairing, while the member presents the one this Home issued. Such a record has
+    ///   no pairing exchange and a single fingerprint. The issued certificate is
+    ///   accepted once and then listed, which closes the exception for that member.
+    private func acceptsReissuedCertificate(
+        _ record: HomeMemberRecord,
+        source: DeviceTrust.Source?,
+    ) -> Bool {
+        guard record.status == "active" else { return false }
+        switch source {
+        case .pairedHomeCA: return true
+        case .homeCA: return record.exchangeId == nil && record.keyFingerprints.count == 1
+        case .pinned, nil: return false
+        }
+    }
+
+    private func contains(_ fingerprint: String, in record: HomeMemberRecord) -> Bool {
+        record.keyFingerprints.contains { $0.caseInsensitiveCompare(fingerprint) == .orderedSame }
+    }
+
     /// Caller holds `lock`.
     private func memberIndex(_ hostId: String, in ledger: HomeMembershipLedger) throws -> Int {
         guard let position = index(of: hostId, in: ledger.members) else {
@@ -547,9 +607,12 @@ public final class HomeMembershipAuthority: @unchecked Sendable {
         return result
     }
 
+    /// `source` is how the certificate itself was verified. Leave it out to accept
+    /// nothing but the recorded fingerprints.
     public func authorizeCertificate(
         hostId: String,
         fingerprint: String,
+        source: DeviceTrust.Source? = nil,
         localHostId: String? = nil,
         now _: Date = Date(),
     ) -> HomeMembershipDecision {
@@ -565,6 +628,7 @@ public final class HomeMembershipAuthority: @unchecked Sendable {
                 ledger: ledger,
                 hostId: hostId,
                 fingerprint: fingerprint,
+                source: source,
             )
         } catch {
             return .deny("Membership ledger is unreadable")
@@ -840,6 +904,7 @@ public final class HomeMembershipAuthority: @unchecked Sendable {
         ledger: HomeMembershipLedger,
         hostId: String,
         fingerprint: String,
+        source: DeviceTrust.Source?,
     ) -> HomeMembershipDecision {
         guard let record = member(hostId, in: ledger) else {
             return .deny("Certificate is not a committed Home member")
@@ -850,9 +915,9 @@ public final class HomeMembershipAuthority: @unchecked Sendable {
         if record.status != "active" {
             return .deny("Removed member certificate")
         }
-        guard record.keyFingerprints.contains(where: {
-            $0.caseInsensitiveCompare(fingerprint) == .orderedSame
-        }) else {
+        guard contains(fingerprint, in: record)
+            || acceptsReissuedCertificate(record, source: source)
+        else {
             return .deny("Certificate key is not the admitted Device key")
         }
         return .allow
