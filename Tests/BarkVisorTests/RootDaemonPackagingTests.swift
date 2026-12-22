@@ -42,6 +42,29 @@ struct RootDaemonPackagingTests {
         }
     }
 
+    /// APT takes the first alternative it can install. Debian ships `qemu-system-x86`
+    /// and `ovmf` for arm64 too, so one shared list gave ARM hosts the wrong QEMU.
+    @Test func `the deb depends on the qemu and firmware of its own architecture`() throws {
+        let control = try read("packaging/linux/debian/control.in")
+        let depends = try #require(control.split(separator: "\n").first { $0.hasPrefix("Depends:") })
+        #expect(depends.contains("@DEB_QEMU@"))
+        #expect(depends.contains("@DEB_FIRMWARE@"))
+        #expect(!depends.contains("qemu-system-x86"))
+        #expect(control.contains("\nRecommends: swtpm\n"))
+
+        let script = try read("scripts/build-linux-packages.sh")
+        let start = try #require(script.range(of: "case \"$DEB_ARCH\" in"))
+        let end = try #require(script.range(of: "esac", range: start.upperBound ..< script.endIndex))
+        let arms = script[start.upperBound ..< end.lowerBound].components(separatedBy: ";;")
+        #expect(arms[0].contains("arm64)"))
+        #expect(arms[0].contains("deb_qemu=\"qemu-system-arm\""))
+        #expect(arms[0].contains("deb_firmware=\"qemu-efi-aarch64\""))
+        #expect(arms[1].contains("deb_qemu=\"qemu-system-x86 | qemu-kvm\""))
+        #expect(arms[1].contains("deb_firmware=\"ovmf\""))
+        #expect(script.contains("s/@DEB_QEMU@/${deb_qemu}/g"))
+        #expect(script.contains("s/@DEB_FIRMWARE@/${deb_firmware}/g"))
+    }
+
     @Test func `linux packaging creates etc qemu before the unit starts`() throws {
         let postinst = try read("packaging/linux/debian/postinst")
         #expect(postinst.contains("install -d -m 0755 /etc/qemu"))

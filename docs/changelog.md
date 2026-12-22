@@ -5,6 +5,7 @@ Release notes for BarkVisor. The [user guides](using-overview.md) describe curre
 ## Unreleased
 
 - BarkVisor installs and runs as one service on every platform. Installing over a build from `main` that ran `barkvisor-daemon` and `barkvisor-server` removes both and starts `barkvisor.service`.
+- The arm64 `.deb` installs ARM QEMU and ARM firmware instead of the x86 ones.
 
 ## 1.0.0-alpha.13 — 2026-09-19
 

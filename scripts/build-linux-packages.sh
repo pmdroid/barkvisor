@@ -252,9 +252,24 @@ build_deb() {
   mkdir -p "$deb_root"
   cp -a "$STAGE_ROOT"/. "$deb_root/"
   install -d "$deb_root/DEBIAN"
+  # APT takes the first alternative it can install, and Debian ships every QEMU
+  # and firmware package on every architecture. Name the ones this host runs.
+  local deb_qemu deb_firmware
+  case "$DEB_ARCH" in
+    arm64)
+      deb_qemu="qemu-system-arm"
+      deb_firmware="qemu-efi-aarch64"
+      ;;
+    *)
+      deb_qemu="qemu-system-x86 | qemu-kvm"
+      deb_firmware="ovmf"
+      ;;
+  esac
   sed \
     -e "s/@VERSION@/${DEB_VERSION}/g" \
     -e "s/@DEB_ARCH@/${DEB_ARCH}/g" \
+    -e "s/@DEB_QEMU@/${deb_qemu}/g" \
+    -e "s/@DEB_FIRMWARE@/${deb_firmware}/g" \
     "$PKG_META/debian/control.in" >"$deb_root/DEBIAN/control"
   install -m 0755 "$PKG_META/debian/postinst" "$deb_root/DEBIAN/postinst"
   install -m 0755 "$PKG_META/debian/prerm" "$deb_root/DEBIAN/prerm"
