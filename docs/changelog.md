@@ -5,6 +5,7 @@ Release notes for BarkVisor. The [user guides](using-overview.md) describe curre
 ## Unreleased
 
 - Paired Devices renew their Home-issued certificate with the Home before it expires, over the agent plane. The Device key, identity, and data stay the same; the Home admits the replacement certificate together with the previous one. A Home that cannot renew (for example 1.0.0-alpha.13) leaves the Device on its existing certificate.
+- Devices paired with an earlier version can renew too, and Devices accept a Home that has replaced its own certificate. Update the Home and all its Devices before August 6, 2027. See [Certificate renewal](home-and-pairing.md#certificate-renewal).
 
 ## 1.0.0-alpha.13 — 2026-09-19
 

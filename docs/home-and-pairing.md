@@ -44,6 +44,8 @@ Renewal is automatic. It starts 30 days before the certificate expires and is re
 
 A Home running **1.0.0-alpha.13** does not offer the renewal exchange. A Device paired with it keeps using the certificate it already has until you update the Home or pair again; there is nothing to configure.
 
+The Home replaces its own certificate in the same way, 30 days before its first year ends. Devices accept the new one only if they run a version with certificate renewal. The first certificates were issued by **1.0.0-alpha.3** on September 5, 2026, so update the Home and all its Devices before **August 6, 2027**.
+
 ## Phone sign-in
 
 **Settings → Pairing** also has **Phone sign-in**. This QR signs the native Console app into your Home. It is a login offer, not an offer to add another Device.
