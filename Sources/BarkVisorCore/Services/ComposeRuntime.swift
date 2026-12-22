@@ -1,4 +1,6 @@
+import Crypto
 import Foundation
+import GRDB
 
 public protocol ComposeCommandRunning: Sendable {
     func run(
@@ -41,9 +43,45 @@ public enum ComposeRuntime {
             .appendingPathComponent(id, isDirectory: true)
     }
 
+    /// Compose project for a new Application.
+    ///
+    /// A UUID keeps the name every release has given it, and `requireUnclaimedProject`
+    /// refuses a second spelling of the same UUID. Any other ID is
+    /// reduced to the characters Compose accepts in a project name, so a digest of
+    /// the ID as written keeps IDs that differ only by case or punctuation apart.
     public static func composeProjectName(id: String) -> String {
-        let compact = id.replacingOccurrences(of: "-", with: "").lowercased()
-        return "barkvisor-\(compact)"
+        if UUID(uuidString: id) != nil {
+            return "barkvisor-" + id.replacingOccurrences(of: "-", with: "").lowercased()
+        }
+        let readable = id.lowercased().prefix(40).map { char -> Character in
+            char.isASCII && (char.isLetter || char.isNumber || char == "_") ? char : "-"
+        }
+        let digest = SHA256.hash(data: Data(id.utf8)).prefix(6).map { String(format: "%02x", $0) }.joined()
+        return "barkvisor-\(String(readable))-\(digest)"
+    }
+
+    /// Refuses an Application that would share a Compose project or a project
+    /// directory with an existing one. Call it in the transaction that inserts the row.
+    ///
+    /// IDs are compared without case because the project directory is named after
+    /// the ID and macOS and Windows treat both spellings as the same directory.
+    static func requireUnclaimedProject(id: String, project: String, db: Database) throws {
+        if let existing = try String.fetchOne(
+            db,
+            sql: "SELECT id FROM vms WHERE id = ? COLLATE NOCASE LIMIT 1",
+            arguments: [id],
+        ) {
+            throw BarkVisorError.conflict("Workload \(existing) already exists")
+        }
+        if let owner = try String.fetchOne(
+            db,
+            sql: "SELECT id FROM vms WHERE composeProject = ? LIMIT 1",
+            arguments: [project],
+        ) {
+            throw BarkVisorError.conflict(
+                "Workload ID \(id) is too similar to the existing Workload \(owner). Choose another ID.",
+            )
+        }
     }
 
     public static func writeProject(
