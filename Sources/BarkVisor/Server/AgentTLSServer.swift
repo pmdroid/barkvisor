@@ -159,20 +159,15 @@ public final class AgentTLSServer: @unchecked Sendable {
             testStartListenerFailuresRemaining -= 1
             throw AgentTLSBindError.testForcedFailure
         }
-        var env = Environment(name: "production", arguments: ["barkvisor-agent"])
-        env.commandInput = CommandInput(arguments: ["barkvisor-agent"])
-        let app = try await Vapor.Application.make(env)
+        let app = try await Vapor.Application.make(.production)
         do {
             try configure(app)
             if let unixSocketPath {
                 try? FileManager.default.removeItem(atPath: unixSocketPath)
             }
-            if unixSocketPath != nil {
-                try await app.asyncBoot()
-                try await app.server.start(address: nil)
-            } else {
-                try await app.startup()
-            }
+            // Not app.startup(), which takes the process's stop signals (see VaporServer).
+            try await app.asyncBoot()
+            try await app.server.start(address: nil)
         } catch {
             try? await app.asyncShutdown()
             throw error
@@ -189,7 +184,7 @@ public final class AgentTLSServer: @unchecked Sendable {
 
     func shutdownListener() async {
         guard let app else { return }
-        if unixSocketPath != nil { await app.server.shutdown() }
+        await app.server.shutdown()
         try? await app.asyncShutdown()
         self.app = nil
         self.boundPort = nil
@@ -263,6 +258,7 @@ public final class AgentTLSServer: @unchecked Sendable {
 
         app.http.server.configuration.hostname = hostname
         app.http.server.configuration.port = listenPort
+        app.http.server.configuration.shutdownTimeout = .seconds(3)
         if let unixSocketPath {
             app.http.server.configuration.address = .unixDomainSocket(path: unixSocketPath)
             app.http.server.configuration.tcpNoDelay = false

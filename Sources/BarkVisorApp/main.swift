@@ -322,7 +322,8 @@ func runDaemon() async {
     await withTaskGroup(of: Void.self) { group in
         group.addTask { await server.stop() }
         group.addTask {
-            try? await Task.sleep(for: .seconds(10))
+            // Cancelled once the server has stopped: that is a clean exit, not a timeout.
+            guard await (try? Task.sleep(for: .seconds(10))) != nil else { return }
             Log.server.error("Graceful shutdown timed out after 10s, forcing exit")
             _exit(1)
         }
