@@ -319,15 +319,21 @@ public final class AgentTLSServer: @unchecked Sendable {
             promise.succeed(.failed)
             return
         }
-        switch DeviceTrust.evaluate(leaf: leaf, homeCAPEM: homeCAPEM, pins: loadedPins) {
-        case let .accepted(hostId, _):
+        let dataDir = pins.fileURL
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        switch AgentPeerTrust.evaluate(
+            leaf: leaf,
+            homeCAPEM: homeCAPEM,
+            pins: loadedPins,
+            dataDir: dataDir,
+        ) {
+        case let .accepted(hostId, source):
             let fingerprint = (try? DeviceTrust.fingerprint(certificate: leaf)) ?? ""
-            let dataDir = pins.fileURL
-                .deletingLastPathComponent()
-                .deletingLastPathComponent()
             let membership = HomeMembershipAuthority(dataDir: dataDir).authorizeCertificate(
                 hostId: hostId,
                 fingerprint: fingerprint,
+                source: source,
                 localHostId: Config.hostId,
             )
             guard case .allow = membership else {

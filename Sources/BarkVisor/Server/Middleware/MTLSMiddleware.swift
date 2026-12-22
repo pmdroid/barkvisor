@@ -50,20 +50,34 @@ struct MTLSMiddleware: AsyncMiddleware {
         } catch {
             throw Abort(.internalServerError, reason: "Peer pin store is corrupt")
         }
-        switch DeviceTrust.evaluate(leafPEM: pem, homeCAPEM: homeCAPEM, pins: loadedPins) {
+        let dataDir = pins.fileURL
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        switch AgentPeerTrust.evaluate(
+            leaf: leaf,
+            homeCAPEM: homeCAPEM,
+            pins: loadedPins,
+            dataDir: dataDir,
+        ) {
         case let .accepted(hostId, source):
             let fingerprint = (try? DeviceTrust.fingerprint(pem: pem)) ?? ""
-            let dataDir = pins.fileURL
-                .deletingLastPathComponent()
-                .deletingLastPathComponent()
-            let membership = HomeMembershipAuthority(dataDir: dataDir).authorizeCertificate(
+            let authority = HomeMembershipAuthority(dataDir: dataDir)
+            let membership = authority.authorizeCertificate(
                 hostId: hostId,
                 fingerprint: fingerprint,
+                source: source,
                 localHostId: Config.hostId,
             )
             guard case .allow = membership else {
                 throw Abort(.unauthorized, reason: "Home membership denied this Device")
             }
+            // Handlers check membership again by fingerprint alone.
+            try authority.recordReissuedCertificate(
+                hostId: hostId,
+                fingerprint: fingerprint,
+                source: source,
+                pins: pins,
+            )
             request.mtlsPeerCertificatePEM = pem
             request.mtlsPeer = AgentPeerIdentity(
                 hostId: hostId,

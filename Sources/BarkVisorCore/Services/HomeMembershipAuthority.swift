@@ -174,10 +174,11 @@ public final class HomeMembershipAuthority: @unchecked Sendable {
     public static let managementPublicKeyFileName = "management.pub"
 
     public let dataDir: URL
-    private let lock = NSLock()
+    private let lock: NSLock
 
     public init(dataDir: URL) {
         self.dataDir = dataDir
+        self.lock = SharedFileLock.lock(for: Self.ledgerURL(in: dataDir))
     }
 
     public static func ledgerExists(dataDir: URL) -> Bool {
@@ -300,7 +301,9 @@ public final class HomeMembershipAuthority: @unchecked Sendable {
         guard pending.status == "pending" || pending.status == "active" else {
             throw BarkVisorError.forbidden("Removed membership cannot be restored by committing an old exchange")
         }
-        guard pending.exchangeId == exchange, pending.keyFingerprints == [key] else {
+        // The record also carries the leaves the Home issued for this Device,
+        // so the exchange only has to be bound to the key that was presented.
+        guard pending.exchangeId == exchange, pending.keyFingerprints.contains(key) else {
             throw BarkVisorError.forbidden("Pairing exchange is not bound to this Device key")
         }
         if pending.status == "active" {
@@ -403,15 +406,218 @@ public final class HomeMembershipAuthority: @unchecked Sendable {
         }
         ledger.revision += 1
         ledger.members[index].keyFingerprints = [key]
+        // A record without an exchange still accepts the certificate issued for its old key.
+        ledger.members[index].exchangeId = ledger.members[index].exchangeId ?? "key-rotation"
         ledger.members[index].revision = ledger.revision
         ledger.lastSnapshotAt = now.timeIntervalSince1970
         try persistLocked(ledger)
         return ledger
     }
 
+    /// Whole-certificate fingerprints this member may present, in the order
+    /// the Home admitted them. Index 0 is the certificate the member presented
+    /// at pairing; later entries are the leaves the Home issued for it.
+    public func memberFingerprints(hostId: String) throws -> [String] {
+        let target = normalize(hostId)
+        let ledger = try load()
+        guard let index = index(of: target, in: ledger.members) else {
+            throw BarkVisorError.forbidden("Unknown Device is not a Home member")
+        }
+        return ledger.members[index].keyFingerprints
+    }
+
+    /// Admit exactly `fingerprints` for a member: the ledger record and the
+    /// pin store move to that set in one locked step.
+    ///
+    /// Pins are written first because a stale pin set is the safe direction —
+    /// it can only under-authorize — while a stale ledger could admit a
+    /// certificate the Home no longer pins. Pairing uses this to record the
+    /// certificate the member brought *and* the one the Home issued for it.
+    @discardableResult
+    public func admitMemberCertificate(
+        hostId: String,
+        fingerprints: [String],
+        now: Date = Date(),
+        pins: PeerPinStore? = nil,
+        writer: MembershipWriter = .daemon,
+    ) throws -> HomeMembershipLedger {
+        try requireDaemon(writer)
+        let target = normalize(hostId)
+        let wanted = orderedUnique(fingerprints)
+        guard !target.isEmpty, !wanted.isEmpty else {
+            throw BarkVisorError.badRequest("Device id and certificate fingerprint are required")
+        }
+        let pinStore = pins ?? PeerPinStore(dataDir: dataDir)
+        lock.lock()
+        defer { lock.unlock() }
+        var ledger = try loadOrEmptyLocked(now: now)
+        let position = try memberIndex(target, in: ledger)
+        return try applyFingerprintsLocked(
+            wanted,
+            hostId: target,
+            ledger: &ledger,
+            index: position,
+            now: now,
+            pinStore: pinStore,
+        )
+    }
+
+    /// Swap the leaf a member presents for a freshly issued one.
+    ///
+    /// The previous leaf stays admitted so a renewal whose response was lost
+    /// can be retried with it; older leaves are dropped once the cap is hit
+    /// (``HomeCertificateRenewal/admittedFingerprints(previous:superseding:issued:maximum:)``).
+    /// Read and both writes happen under one lock, so two overlapping
+    /// renewals cannot leave the member holding a certificate the Home no
+    /// longer admits.
+    @discardableResult
+    public func renewMemberCertificate(
+        hostId: String,
+        superseding: String,
+        issued: String,
+        now: Date = Date(),
+        pins: PeerPinStore? = nil,
+        writer: MembershipWriter = .daemon,
+        maximumAdmitted: Int = HomeCertificateRenewal.admittedFingerprintsPerMember,
+    ) throws -> HomeMembershipLedger {
+        try requireDaemon(writer)
+        let target = normalize(hostId)
+        let replacement = issued.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !target.isEmpty, !replacement.isEmpty else {
+            throw BarkVisorError.badRequest("Device id and certificate fingerprint are required")
+        }
+        let pinStore = pins ?? PeerPinStore(dataDir: dataDir)
+        lock.lock()
+        defer { lock.unlock() }
+        var ledger = try loadOrEmptyLocked(now: now)
+        let position = try memberIndex(target, in: ledger)
+        let wanted = HomeCertificateRenewal.admittedFingerprints(
+            previous: ledger.members[position].keyFingerprints,
+            superseding: superseding,
+            issued: replacement,
+            maximum: max(1, maximumAdmitted),
+        )
+        return try applyFingerprintsLocked(
+            wanted,
+            hostId: target,
+            ledger: &ledger,
+            index: position,
+            now: now,
+            pinStore: pinStore,
+        )
+    }
+
+    /// Record a certificate that ``authorizeCertificate(hostId:fingerprint:source:localHostId:now:)``
+    /// allowed on the strength of its issuer, so from now on it is admitted by fingerprint.
+    public func recordReissuedCertificate(
+        hostId: String,
+        fingerprint: String,
+        source: DeviceTrust.Source,
+        now: Date = Date(),
+        pins: PeerPinStore? = nil,
+        writer: MembershipWriter = .daemon,
+    ) throws {
+        try requireDaemon(writer)
+        guard source != .pinned, Self.ledgerExists(dataDir: dataDir) else { return }
+        let target = normalize(hostId)
+        lock.lock()
+        defer { lock.unlock() }
+        var ledger = try loadLocked()
+        guard let position = index(of: target, in: ledger.members),
+              !contains(fingerprint, in: ledger.members[position]),
+              acceptsReissuedCertificate(ledger.members[position], source: source)
+        else { return }
+        let wanted = HomeCertificateRenewal.admittedFingerprints(
+            previous: ledger.members[position].keyFingerprints,
+            superseding: fingerprint,
+            issued: fingerprint,
+        )
+        // The ledger lands first here. The issuer already vouches for this certificate, so
+        // a missing pin changes nothing, while a pin without a ledger entry would hide the
+        // issuer and leave the certificate refused.
+        updateRecord(&ledger, index: position, fingerprints: wanted, now: now)
+        try persistLocked(ledger)
+        try (pins ?? PeerPinStore(dataDir: dataDir)).set(hostId: target, fingerprints: wanted, now: now)
+    }
+
+    /// Whether an active record may present a certificate it does not list yet.
+    ///
+    /// - The Home this Device joined reissues its own certificate every year.
+    /// - Releases without a ledger recorded only the certificate a member brought to
+    ///   pairing, while the member presents the one this Home issued. Such a record has
+    ///   no pairing exchange and a single fingerprint. The issued certificate is
+    ///   accepted once and then listed, which closes the exception for that member.
+    private func acceptsReissuedCertificate(
+        _ record: HomeMemberRecord,
+        source: DeviceTrust.Source?,
+    ) -> Bool {
+        guard record.status == "active" else { return false }
+        switch source {
+        case .pairedHomeCA: return true
+        case .homeCA: return record.exchangeId == nil && record.keyFingerprints.count == 1
+        case .pinned, nil: return false
+        }
+    }
+
+    private func contains(_ fingerprint: String, in record: HomeMemberRecord) -> Bool {
+        record.keyFingerprints.contains { $0.caseInsensitiveCompare(fingerprint) == .orderedSame }
+    }
+
+    /// Caller holds `lock`.
+    private func memberIndex(_ hostId: String, in ledger: HomeMembershipLedger) throws -> Int {
+        guard let position = index(of: hostId, in: ledger.members) else {
+            throw BarkVisorError.forbidden("Unknown Device cannot present a Home certificate")
+        }
+        let status = ledger.members[position].status
+        guard status == "active" || status == "pending" else {
+            throw BarkVisorError.forbidden("Removed member cannot renew a Home certificate")
+        }
+        return position
+    }
+
+    /// Caller holds `lock`. Pins land first: a pin set that lags membership can
+    /// only under-authorize, and every fingerprint in `wanted` is already
+    /// proven at this point.
+    private func applyFingerprintsLocked(
+        _ wanted: [String],
+        hostId: String,
+        ledger: inout HomeMembershipLedger,
+        index: Int,
+        now: Date,
+        pinStore: PeerPinStore,
+    ) throws -> HomeMembershipLedger {
+        updateRecord(&ledger, index: index, fingerprints: wanted, now: now)
+        try pinStore.set(hostId: hostId, fingerprints: wanted, now: now)
+        try persistLocked(ledger)
+        return ledger
+    }
+
+    private func updateRecord(
+        _ ledger: inout HomeMembershipLedger, index: Int, fingerprints: [String], now: Date,
+    ) {
+        ledger.revision += 1
+        ledger.members[index].keyFingerprints = fingerprints
+        ledger.members[index].revision = ledger.revision
+        ledger.lastSnapshotAt = now.timeIntervalSince1970
+    }
+
+    private func orderedUnique(_ fingerprints: [String]) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for raw in fingerprints {
+            let fingerprint = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !fingerprint.isEmpty, seen.insert(fingerprint).inserted else { continue }
+            result.append(fingerprint)
+        }
+        return result
+    }
+
+    /// `source` is how the certificate itself was verified. Leave it out to accept
+    /// nothing but the recorded fingerprints.
     public func authorizeCertificate(
         hostId: String,
         fingerprint: String,
+        source: DeviceTrust.Source? = nil,
         localHostId: String? = nil,
         now _: Date = Date(),
     ) -> HomeMembershipDecision {
@@ -427,6 +633,7 @@ public final class HomeMembershipAuthority: @unchecked Sendable {
                 ledger: ledger,
                 hostId: hostId,
                 fingerprint: fingerprint,
+                source: source,
             )
         } catch {
             return .deny("Membership ledger is unreadable")
@@ -702,6 +909,7 @@ public final class HomeMembershipAuthority: @unchecked Sendable {
         ledger: HomeMembershipLedger,
         hostId: String,
         fingerprint: String,
+        source: DeviceTrust.Source?,
     ) -> HomeMembershipDecision {
         guard let record = member(hostId, in: ledger) else {
             return .deny("Certificate is not a committed Home member")
@@ -712,9 +920,9 @@ public final class HomeMembershipAuthority: @unchecked Sendable {
         if record.status != "active" {
             return .deny("Removed member certificate")
         }
-        guard record.keyFingerprints.contains(where: {
-            $0.caseInsensitiveCompare(fingerprint) == .orderedSame
-        }) else {
+        guard contains(fingerprint, in: record)
+            || acceptsReissuedCertificate(record, source: source)
+        else {
             return .deny("Certificate key is not the admitted Device key")
         }
         return .allow
