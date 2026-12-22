@@ -186,7 +186,7 @@ public enum PairingService {
         public var now: Date
         public var jwtSecret: String?
         public var adminUser: PairingAdminUser?
-        public var passkey: PairingPasskey?
+        public var passkeys: [PairingPasskey]
 
         public init(
             dataDir: URL,
@@ -195,7 +195,7 @@ public enum PairingService {
             now: Date = Date(),
             jwtSecret: String? = nil,
             adminUser: PairingAdminUser? = nil,
-            passkey: PairingPasskey? = nil,
+            passkeys: [PairingPasskey] = [],
         ) {
             self.dataDir = dataDir
             self.issuerHostId = issuerHostId
@@ -203,7 +203,7 @@ public enum PairingService {
             self.now = now
             self.jwtSecret = jwtSecret
             self.adminUser = adminUser
-            self.passkey = passkey
+            self.passkeys = passkeys
         }
     }
 
@@ -387,15 +387,20 @@ public enum PairingService {
         )
     }
 
-    public static func loadPasskey(db: DatabasePool) throws -> PairingPasskey? {
+    /// Every passkey of the admin that ``loadAdminUser(db:)`` returned, oldest first.
+    public static func loadPasskeys(userId: String, db: DatabasePool) throws -> [PairingPasskey] {
         try db.read { db in
-            guard let row = try PasskeyCredential.order(PasskeyCredential.Columns.createdAt.asc).fetchOne(db) else {
-                return nil
-            }
-            return PairingPasskey(
-                id: row.id, credentialId: row.credentialId, publicKey: row.publicKey,
-                signCount: row.signCount, name: row.name, createdAt: row.createdAt, transports: row.transports,
-            )
+            try PasskeyCredential
+                .filter(PasskeyCredential.Columns.userId == userId)
+                .order(PasskeyCredential.Columns.createdAt.asc)
+                .fetchAll(db)
+                .map { row in
+                    PairingPasskey(
+                        id: row.id, credentialId: row.credentialId, publicKey: row.publicKey,
+                        signCount: row.signCount, name: row.name, createdAt: row.createdAt,
+                        transports: row.transports,
+                    )
+                }
         }
     }
 
@@ -481,7 +486,7 @@ public enum PairingService {
         let identity = PairingSharedIdentity(
             jwtSecret: secret,
             adminUser: admin,
-            passkey: input.passkey,
+            passkeys: input.passkeys.isEmpty ? nil : input.passkeys,
         )
         do {
             copy.identitySeal = try PairingIdentitySealing.seal(

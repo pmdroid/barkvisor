@@ -90,8 +90,8 @@ public struct PairingAdminUser: Codable, Sendable, Equatable {
     }
 }
 
-/// Shared login material copied at pair time (PAS-81). Sealed to the joiner
-/// Device key before it ever goes on the wire.
+/// Public half of an admin passkey. Without it, a Home that signs in with
+/// passkeys only would leave first-run setup open on a Device that joins it.
 public struct PairingPasskey: Codable, Sendable, Equatable {
     public var id: String
     public var credentialId: String
@@ -115,15 +115,17 @@ public struct PairingPasskey: Codable, Sendable, Equatable {
     }
 }
 
+/// Shared login material copied at pair time (PAS-81). Sealed to the joiner
+/// Device key before it ever goes on the wire.
 public struct PairingSharedIdentity: Codable, Sendable, Equatable {
     public var jwtSecret: String
     public var adminUser: PairingAdminUser?
-    public var passkey: PairingPasskey?
+    public var passkeys: [PairingPasskey]?
 
-    public init(jwtSecret: String, adminUser: PairingAdminUser?, passkey: PairingPasskey? = nil) {
+    public init(jwtSecret: String, adminUser: PairingAdminUser?, passkeys: [PairingPasskey]? = nil) {
         self.jwtSecret = jwtSecret
         self.adminUser = adminUser
-        self.passkey = passkey
+        self.passkeys = passkeys
     }
 }
 
@@ -153,7 +155,7 @@ public struct PairingRedeemResponse: Codable, Sendable, Equatable {
     public var identitySeal: PairingIdentitySeal?
     public var jwtSecret: String?
     public var adminUser: PairingAdminUser?
-    public var passkey: PairingPasskey?
+    public var passkeys: [PairingPasskey]?
 
     public init(
         hostId: String,
@@ -168,7 +170,7 @@ public struct PairingRedeemResponse: Codable, Sendable, Equatable {
         identitySeal: PairingIdentitySeal? = nil,
         jwtSecret: String? = nil,
         adminUser: PairingAdminUser? = nil,
-        passkey: PairingPasskey? = nil,
+        passkeys: [PairingPasskey]? = nil,
     ) {
         self.hostId = hostId
         self.deviceCertificatePEM = deviceCertificatePEM
@@ -182,7 +184,7 @@ public struct PairingRedeemResponse: Codable, Sendable, Equatable {
         self.identitySeal = identitySeal
         self.jwtSecret = jwtSecret
         self.adminUser = adminUser
-        self.passkey = passkey
+        self.passkeys = passkeys
     }
 }
 
