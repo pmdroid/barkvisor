@@ -3,7 +3,6 @@ import { apiErrorMessage, isOccupiedBridgeConflict, isTransientHostApplyError } 
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import api from '../api/client'
 import type { BridgeActionResponse, BridgeInfo, HomeDeviceHealthSnapshot, HostBridgeReadiness, HostInterface, NextBridgeResponse } from '../api/types'
-import HostInterfaceAddressList from '../components/HostInterfaceAddressList.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import AppButton from '../components/ui/AppButton.vue'
 import AppSelect from '../components/ui/AppSelect.vue'
@@ -39,27 +38,21 @@ import {
   unusedBridgePorts,
 } from '../utils/createHostBridge'
 import {
-  hostBridgeCanApply,
   hostBridgeSetupPending,
 } from '../utils/linuxBridgeSetup'
 import {
   addressesFromInterface,
   buildHostBridgeApplyBody,
   type EditableHostAddress,
-  validateAddressList,
 } from '../utils/hostInterfaceAddresses'
 import {
-  addressApplyTargets,
   bridgedPickerInterfaces,
   bridgeSetupInterfaceKey,
   bridgeMemberNames,
-  effectiveInterfaceForDisplay,
   formatInterfaceLinkSummary,
   inferInterfaceRole,
   interfaceAddressColumn,
   interfaceBridgeColumn,
-  interfaceBridgeFieldsReadOnly,
-  interfaceOwnsAddressApply,
   interfaceRoleBadgeClass,
   interfaceRoleLabel,
   interfaceRouteColumn,
@@ -101,9 +94,6 @@ const error = ref('')
 
 const activeTab = ref<'interfaces' | 'vm'>('interfaces')
 const selectedInterfaceKey = ref('')
-const interfaceEditRows = ref<EditableHostAddress[]>([])
-const interfaceGateway = ref('')
-const interfaceDNS = ref('')
 
 const deleteTarget = ref<{ id: string; name: string; hostId: string } | null>(null)
 const deleting = ref(false)
@@ -320,43 +310,6 @@ const selectedInterfaceReadiness = computed(() => {
   return readinessByHost.value[row.hostId] ?? null
 })
 
-const interfaceAddressValidation = computed(() =>
-  validateAddressList(interfaceEditRows.value, {
-    onlyUplink: selectedInterfaceReadiness.value?.onlyUplink,
-    gateway: interfaceGateway.value,
-  }),
-)
-
-const canApplyAddresses = computed(() => {
-  const row = selectedInterfaceRow.value
-  if (!row) return false
-  const ready = selectedInterfaceReadiness.value
-  const role = inferInterfaceRole(row.iface, ready, selectedInterfaceMode.value)
-  if (!interfaceOwnsAddressApply(role, row.iface, ready, selectedInterfaceMode.value)) return false
-  if (!showAddressEditor.value) return false
-  const deviceCaps = deviceCapsFor(row.hostId)
-  if (!hostBridgeCanApply({
-    platform: deviceCaps.platform,
-    supportsHostMutation: deviceCaps.supportsHostMutation,
-    supportsHostBridgeManagement: deviceCaps.supportsHostBridgeManagement,
-    supportsManagedBridgeDaemon: deviceCaps.supportsManagedBridgeDaemon,
-  })) return false
-  return interfaceAddressValidation.value.ok
-})
-
-const showAddressEditor = computed(() => {
-  const row = selectedInterfaceRow.value
-  if (!row) return false
-  return interfaceOwnsAddressApply(
-    selectedInterfaceRole.value,
-    row.iface,
-    selectedInterfaceReadiness.value,
-    selectedInterfaceMode.value,
-  )
-})
-
-const applyButtonLabel = computed(() => 'Apply')
-
 const selectedBridgeMembers = computed(() => {
   const row = selectedInterfaceRow.value
   if (!row || selectedInterfaceRole.value !== 'bridge') return []
@@ -369,12 +322,6 @@ const selectedInterfaceRole = computed(() => {
   return inferInterfaceRole(row.iface, selectedInterfaceReadiness.value, selectedInterfaceMode.value)
 })
 
-const selectedInterfaceReadOnly = computed(() =>
-  interfaceBridgeFieldsReadOnly(selectedInterfaceRole.value),
-)
-
-const selectedAddressFieldsReadOnly = computed(() => selectedInterfaceReadOnly.value)
-
 function interfacePeers(row: InterfaceTableRow): HostInterface[] {
   return interfaceTableRows.value
     .filter((item) => item.hostId === row.hostId)
@@ -385,6 +332,14 @@ const selectedInterfaceDisplay = computed(() => {
   const row = selectedInterfaceRow.value
   if (!row) return null
   return overlayBridgeAddresses(row.iface, interfacePeers(row), selectedInterfaceReadiness.value)
+})
+
+const selectedInterfaceAddresses = computed(() => {
+  const iface = selectedInterfaceDisplay.value
+  if (!iface) return []
+  const listed = (iface.addresses ?? []).map((item) => item.cidr)
+  if (listed.length > 0) return listed
+  return iface.ipAddress ? [iface.ipAddress] : []
 })
 
 const linuxReadinessLoading = ref(false)
@@ -403,7 +358,7 @@ const formBridgePickerInterfaces = computed(() =>
 const linuxApplyLoading = ref(false)
 const linuxApplyPreviewing = ref(false)
 const linuxApplyResult = ref<BridgeActionResponse | null>(null)
-const linuxApplyConfirm = ref<'apply' | 'revert' | 'delete' | null>(null)
+const linuxApplyConfirm = ref<'apply' | 'delete' | null>(null)
 const linuxApplySource = ref<'drawer' | 'create-bridge'>('drawer')
 const HOST_APPLY_TIMEOUT_MS = 90_000
 const HOST_APPLY_RECOVER_MS = 90_000
@@ -730,41 +685,14 @@ watch(interfaceTableRows, (rows) => {
 }, { immediate: true })
 
 watch(selectedInterfaceRow, (row) => {
-  if (!row) {
-    interfaceEditRows.value = []
-    interfaceGateway.value = ''
-    interfaceDNS.value = ''
-    return
-  }
-  const display = overlayBridgeAddresses(
-    row.iface,
-    interfacePeers(row),
-    readinessByHost.value[row.hostId] ?? null,
-  )
-  interfaceEditRows.value = addressesFromInterface(display)
-  interfaceGateway.value = display.gateway ?? ''
-  interfaceDNS.value = (display.dns ?? []).join(', ')
+  if (!row) return
   if (!readinessByHost.value[row.hostId]) {
     void fetchHostReadiness(devicesStore.deviceByHostId(row.hostId))
   }
 })
 
-function interfacesForHost(hostId: string): HostInterface[] {
-  if (useHomeUnion.value) return homeNets.interfacesFor(hostId)
-  return localInterfaces.value
-}
-
 function interfaceReadinessFor(row: InterfaceTableRow) {
   return readinessByHost.value[row.hostId] ?? null
-}
-
-function displayInterfaceForRow(row: InterfaceTableRow): HostInterface {
-  return effectiveInterfaceForDisplay(
-    row.iface,
-    interfacesForHost(row.hostId),
-    interfaceReadinessFor(row),
-    interfaceModeFor(row),
-  )
 }
 
 function interfaceModeFor(row: InterfaceTableRow) {
@@ -786,36 +714,7 @@ async function refreshInterfaceContext(hostId: string) {
   if (bridged.available) await fetchLocalBridges()
 }
 
-function applyPayloadForSelectedInterface(): {
-  rows: EditableHostAddress[]
-  gateway: string
-  dns: string
-} {
-  const row = selectedInterfaceRow.value
-  if (!row) return { rows: [], gateway: '', dns: '' }
-  if (showAddressEditor.value) {
-    return {
-      rows: interfaceEditRows.value,
-      gateway: interfaceGateway.value,
-      dns: interfaceDNS.value,
-    }
-  }
-  const members = selectedBridgeMembers.value
-  const memberRow = interfaceTableRows.value.find(
-    (item) => item.hostId === row.hostId && members.includes(item.iface.name),
-  )
-  if (memberRow) {
-    const display = displayInterfaceForRow(memberRow)
-    return {
-      rows: addressesFromInterface(display),
-      gateway: display.gateway ?? '',
-      dns: (display.dns ?? []).join(', '),
-    }
-  }
-  return { rows: interfaceEditRows.value, gateway: interfaceGateway.value, dns: interfaceDNS.value }
-}
-
-async function runInterfaceHostBridge(action: 'apply' | 'revert' | 'delete', confirm = false) {
+async function deleteSelectedInterface(confirm = false) {
   const row = selectedInterfaceRow.value
   if (!row) return
   const device = devicesStore.deviceByHostId(row.hostId)
@@ -823,133 +722,47 @@ async function runInterfaceHostBridge(action: 'apply' | 'revert' | 'delete', con
     toast.error('Device is unreachable. Workloads on this Device keep running locally.')
     return
   }
-  if (action === 'apply' && showAddressEditor.value && !interfaceAddressValidation.value.ok) {
-    toast.error(interfaceAddressValidation.value.errors[0] || 'Fix address list before applying.')
-    return
-  }
-  if (action === 'delete' && selectedInterfaceDeleteBlocked.value) {
+  if (selectedInterfaceDeleteBlocked.value) {
     toast.error('Cannot delete this Bridge: Workloads still reference it.')
     return
   }
   const ready = readinessByHost.value[row.hostId]
-  const existingBridge = existingBridgeForInterfaceApply(
-    selectedInterfaceRole.value,
-    row.iface,
-    ready,
-  )
   linuxApplySource.value = 'drawer'
   linuxApplyResult.value = null
   if (confirm) linuxApplyLoading.value = true
   else linuxApplyPreviewing.value = true
-  const mode = selectedInterfaceMode.value
-  const role = selectedInterfaceRole.value
-  const ownsAddresses = interfaceOwnsAddressApply(role, row.iface, ready, mode)
-  const targets = ownsAddresses
-    ? addressApplyTargets(row.iface, ready, mode)
-    : {
-        nic: resolveBridgeApplyNic(row.iface, ready),
-        bridge: existingBridge ?? undefined,
-      }
-  const nic = targets.nic
-  const payload = applyPayloadForSelectedInterface()
   const path = device && useHomeUnion.value ? deviceInterfacesPath(device) : '/system/interfaces'
   const targetBridge = pendingCommit.value?.target
-    ?? interfaceAssociatedBridge(row.iface, selectedInterfaceReadiness.value)?.name
-    ?? targets.bridge
-    ?? existingBridge
+    ?? interfaceAssociatedBridge(row.iface, ready)?.name
+    ?? existingBridgeForInterfaceApply(selectedInterfaceRole.value, row.iface, ready)
   try {
-    const data = action === 'revert'
-      ? await api.delete<BridgeActionResponse>(
-        hostBridgeRevertPath(
-          nic,
-          device ?? undefined,
-          targetBridge,
-        ),
-        {
-          data: {
-            confirm,
-            action: 'revert',
-            interface: nic,
-            bridge: targetBridge,
-          },
-        },
-      ).then((r) => r.data)
-      : action === 'delete'
-        ? await api.post<BridgeActionResponse>(path, {
-          confirm,
-          action: 'delete',
-          interface: nic,
-          bridge: targetBridge,
-        }, { timeout: HOST_APPLY_TIMEOUT_MS }).then((r) => r.data)
-      : await api.post<BridgeActionResponse>(path, buildHostBridgeApplyBody({
-        nic,
-        confirm,
-        action: confirm ? 'apply' : 'dry-run',
-        rows: payload.rows,
-        gateway: payload.gateway,
-        dns: payload.dns,
-      }), { timeout: HOST_APPLY_TIMEOUT_MS }).then((r) => r.data)
+    const { data } = await api.post<BridgeActionResponse>(path, {
+      confirm,
+      action: 'delete',
+      interface: resolveBridgeApplyNic(row.iface, ready),
+      bridge: targetBridge,
+    }, { timeout: HOST_APPLY_TIMEOUT_MS })
     linuxApplyResult.value = data
-    if (!confirm && (action === 'apply' || action === 'delete')) {
-      if (data.needsConfirm || data.success) {
-        linuxApplyConfirm.value = action
-        return
-      }
-      if (data.message) toast.error(data.message)
+    if (!confirm) {
+      if (data.needsConfirm || data.success) linuxApplyConfirm.value = 'delete'
+      else if (data.message) toast.error(data.message)
       return
     }
-    if (data.needsConfirm && !confirm) {
-      linuxApplyConfirm.value = action
-      return
-    }
-    if (data.pendingCommit && data.commitDeadline && action === 'apply') {
-      setPendingCommitFromResponse(row.hostId, nic, data, targetBridge ?? undefined)
-    } else if (action === 'revert' || action === 'apply' || action === 'delete') {
-      if (pendingCommit.value?.hostId === row.hostId) clearPendingCommitState()
-    }
+    if (pendingCommit.value?.hostId === row.hostId) clearPendingCommitState()
     if (data.success) {
-      toast.success(data.message || (action === 'revert' ? 'Reverted host network.' : action === 'delete' ? 'Deleted host Bridge.' : 'Applied host network.'))
-      if (action === 'delete') await refreshHomeNetworks()
+      toast.success(data.message || 'Deleted host Bridge.')
+      await refreshHomeNetworks()
       await fetchHostReadiness(device)
       await refreshInterfaceContext(row.hostId)
-      const refreshed = interfaceTableRows.value.find((item) => item.key === row.key)
-      if (refreshed) {
-        const display = overlayBridgeAddresses(
-          refreshed.iface,
-          interfacePeers(refreshed),
-          readinessByHost.value[refreshed.hostId] ?? null,
-        )
-        interfaceEditRows.value = addressesFromInterface(display)
-        interfaceGateway.value = display.gateway ?? ''
-        interfaceDNS.value = (display.dns ?? []).join(', ')
-      }
     } else if (data.message) {
       toast.error(data.message)
     }
   } catch (e: unknown) {
-    if (confirm && action === 'apply' && isTransientHostApplyError(e)) {
-      const outcome = await recoverConfirmedHostApply({
-        device,
-        hostId: row.hostId,
-        nic,
-        bridge: targetBridge ?? undefined,
-        createdBridge: false,
-      })
-      if (outcome === 'pending') return
-    }
     toast.error(apiErrorMessage(e))
   } finally {
     linuxApplyLoading.value = false
     linuxApplyPreviewing.value = false
   }
-}
-
-function applySelectedInterface() {
-  void runInterfaceHostBridge('apply')
-}
-
-function deleteSelectedInterface() {
-  void runInterfaceHostBridge('delete')
 }
 
 const selectedInterfaceShowsDelete = computed(() => {
@@ -1233,14 +1046,13 @@ watch(formHostId, async (id, prev) => {
 })
 
 async function confirmLinuxBridge() {
-  const action = linuxApplyConfirm.value
-  if (!action) return
+  if (!linuxApplyConfirm.value) return
   try {
     if (linuxApplySource.value === 'create-bridge') {
       await applyCreateBridge(true)
       return
     }
-    await runInterfaceHostBridge(action, true)
+    await deleteSelectedInterface(true)
   } finally {
     linuxApplyConfirm.value = null
   }
@@ -1644,60 +1456,49 @@ async function doDeleteNetwork() {
 
       <section v-if="selectedInterfaceRow" class="iface-drawer sheet">
         <div class="sheet-head">
-          <span>Edit {{ selectedInterfaceRow.iface.name }}</span>
+          <span>{{ selectedInterfaceRow.iface.name }}</span>
           <span class="n">
             <template v-if="selectedInterfaceRole === 'bridge'">
               attached to {{ selectedBridgeMembers.length ? selectedBridgeMembers.join(', ') : 'no port' }}
             </template>
             <template v-else>
-              read from host · {{ (selectedInterfaceDisplay?.addresses?.length ?? 0) }} addresses
+              read from host · {{ selectedInterfaceAddresses.length }} address{{ selectedInterfaceAddresses.length === 1 ? '' : 'es' }}
             </template>
           </span>
         </div>
         <div class="iface-drawer-body">
-          <HostInterfaceAddressList
-            v-if="showAddressEditor"
-            v-model="interfaceEditRows"
-            :iface="selectedInterfaceDisplay ?? selectedInterfaceRow.iface"
-            :only-uplink="selectedInterfaceReadiness?.onlyUplink"
-            :gateway="interfaceGateway"
-            :disabled="linuxApplyLoading || selectedAddressFieldsReadOnly"
-          />
-
-          <div v-if="showAddressEditor" class="iface-fields-grid">
-            <div class="form-group">
-              <label>Gateway</label>
-              <input v-model="interfaceGateway" placeholder="192.168.1.1" spellcheck="false" :disabled="linuxApplyLoading || selectedAddressFieldsReadOnly" />
+          <div>
+            <div class="fact">
+              <span class="k">Addresses</span>
+              <span class="v mono">{{ selectedInterfaceAddresses.join(', ') || 'None' }}</span>
             </div>
-            <div class="form-group">
-              <label>DNS</label>
-              <input v-model="interfaceDNS" placeholder="1.1.1.1, 8.8.8.8" spellcheck="false" :disabled="linuxApplyLoading || selectedAddressFieldsReadOnly" />
+            <div class="fact">
+              <span class="k">Gateway</span>
+              <span class="v mono">{{ selectedInterfaceDisplay?.gateway || 'None' }}</span>
+            </div>
+            <div class="fact">
+              <span class="k">DNS</span>
+              <span class="v mono">{{ (selectedInterfaceDisplay?.dns ?? []).join(', ') || 'None' }}</span>
             </div>
           </div>
+          <p class="iface-drawer-hint">
+            To change these, use the network settings of the Device itself.
+          </p>
 
           <p
             v-if="selectedInterfaceRole === 'bridge'"
             style="font-size:13px;margin:12px 0 0;color:var(--text-secondary)"
           >Attached to {{ selectedBridgeMembers.length ? selectedBridgeMembers.join(', ') : 'no port' }}.</p>
 
-          <div class="iface-drawer-actions">
+          <div v-if="selectedInterfaceShowsDelete" class="iface-drawer-actions">
             <AppButton
-              v-if="showAddressEditor"
-              variant="primary"
-              size="sm"
-              :disabled="!canApplyAddresses || linuxApplyLoading || linuxApplyPreviewing || !interfaceAddressValidation.ok"
-              :loading="linuxApplyLoading || linuxApplyPreviewing"
-              @click="applySelectedInterface"
-            >{{ applyButtonLabel }}</AppButton>
-            <AppButton
-              v-if="selectedInterfaceShowsDelete"
               size="sm"
               variant="danger"
               :disabled="!canDeleteSelectedInterface || linuxApplyLoading || linuxApplyPreviewing"
-              @click="deleteSelectedInterface"
+              @click="deleteSelectedInterface()"
             >Delete</AppButton>
             <p
-              v-if="selectedInterfaceShowsDelete && selectedInterfaceDeleteBlocked"
+              v-if="selectedInterfaceDeleteBlocked"
               class="iface-drawer-hint"
             >Cannot delete this Bridge while Workloads still reference it.</p>
           </div>
@@ -1995,12 +1796,12 @@ async function doDeleteNetwork() {
 
   <ConfirmDialog
     v-if="hostNetSurface === 'confirm'"
-    :title="linuxApplySource === 'create-bridge' ? 'Create this Bridge?' : linuxApplyConfirm === 'delete' ? 'Delete this Bridge?' : linuxApplyConfirm === 'revert' ? 'Revert host network?' : 'Apply these network changes?'"
-    :message="[linuxApplyResult?.message, ...(linuxApplyResult?.warnings || [])].filter(Boolean).join(' ') || (linuxApplyConfirm === 'delete' ? 'Removes the Bridge and restores the NIC. Review the commands first.' : linuxApplyConfirm === 'apply' ? 'These changes go live for 60 seconds. Keep them or they auto-revert.' : 'This NIC may carry SSH or the SPA.')"
+    :title="linuxApplySource === 'create-bridge' ? 'Create this Bridge?' : 'Delete this Bridge?'"
+    :message="[linuxApplyResult?.message, ...(linuxApplyResult?.warnings || [])].filter(Boolean).join(' ') || (linuxApplyConfirm === 'delete' ? 'Removes the Bridge and restores the NIC. Review the commands first.' : 'These changes go live for 60 seconds. Keep them or they auto-revert.')"
     :details="linuxApplyResult?.changes ?? []"
     :commands="linuxApplyResult?.commands ?? []"
-    :confirm-label="linuxApplyConfirm === 'delete' ? 'Delete' : linuxApplyConfirm === 'revert' ? 'Revert' : 'Apply'"
-    :danger="linuxApplyConfirm === 'delete' || linuxApplyConfirm === 'revert'"
+    :confirm-label="linuxApplyConfirm === 'delete' ? 'Delete' : 'Apply'"
+    :danger="linuxApplyConfirm === 'delete'"
     @confirm="confirmLinuxBridge"
     @cancel="linuxApplyConfirm = null"
   />
