@@ -52,11 +52,7 @@ public final class VaporServer: @unchecked Sendable {
         )
         await keys.add(hmac: .init(from: Config.jwtSecret), digestAlgorithm: .sha256)
 
-        var environment = Environment.production
-        if daemonPaths != nil {
-            environment.commandInput = CommandInput(arguments: ["barkvisor-daemon"])
-        }
-        let app = try await Vapor.Application.make(environment)
+        let app = try await Vapor.Application.make(.production)
         do {
             try await bootstrap(app: app)
         } catch {
@@ -188,12 +184,10 @@ public final class VaporServer: @unchecked Sendable {
         if let daemonPaths {
             try? FileManager.default.removeItem(atPath: daemonPaths.privateHTTP)
         }
-        if daemonPaths != nil {
-            try await app.asyncBoot()
-            try await app.server.start(address: nil)
-        } else {
-            try await app.startup()
-        }
+        // Not app.startup(): that runs Vapor's serve command, which takes SIGTERM and
+        // SIGINT for itself, so the process that owns this server never sees them.
+        try await app.asyncBoot()
+        try await app.server.start(address: nil)
         self.app = app
         if let bound = app.http.server.shared.localAddress?.port {
             Config.adoptBoundHTTPPort(bound)
@@ -290,6 +284,9 @@ public final class VaporServer: @unchecked Sendable {
     private func configureMiddleware(app: Vapor.Application) {
         app.http.server.configuration.hostname = "0.0.0.0"
         app.http.server.configuration.port = Config.port
+        // An open console holds event streams that never finish on their own. Close them
+        // well inside the 10 s the process gives a shutdown.
+        app.http.server.configuration.shutdownTimeout = .seconds(3)
         if let daemonPaths {
             app.http.server.configuration.address = .unixDomainSocket(path: daemonPaths.privateHTTP)
             app.http.server.configuration.tcpNoDelay = false
@@ -670,7 +667,7 @@ public final class VaporServer: @unchecked Sendable {
             self.agentTLSServer = nil
         }
         if let app {
-            if daemonPaths != nil { await app.server.shutdown() }
+            await app.server.shutdown()
             try? await app.asyncShutdown()
             self.app = nil
         }
