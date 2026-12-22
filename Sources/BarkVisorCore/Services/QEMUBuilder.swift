@@ -973,7 +973,6 @@ public enum QEMUBuilder {
         }
     }
 }
-// swiftlint:enable file_length
 
 extension QEMUBuilder {
     /// The value QEMU gets for `-uuid`, which accepts nothing but a UUID.
@@ -988,3 +987,5 @@ extension QEMUBuilder {
         return bytes.withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)).uuidString }
     }
 }
+
+// swiftlint:enable file_length
