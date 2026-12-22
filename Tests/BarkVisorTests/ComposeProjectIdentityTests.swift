@@ -16,7 +16,7 @@ struct ComposeProjectIdentityTests {
     @Test func `IDs that differ by case or punctuation do not share a project`() {
         let ids = [
             "app-a", "appa", "AppA", "app_a", "app.a",
-            Self.generatedID, Self.generatedID.lowercased(),
+            Self.generatedID,
             Self.generatedID.replacingOccurrences(of: "-", with: ""),
         ]
         #expect(Set(ids.map(ComposeRuntime.composeProjectName(id:))).count == ids.count)
@@ -50,7 +50,15 @@ struct ComposeProjectIdentityTests {
                     )
                 }
             }
-            for id in ["appa", "app_a", Self.generatedID] {
+
+            let generated = ComposeRuntime.composeProjectName(id: Self.generatedID)
+            try insertApplication(id: Self.generatedID, project: generated, db: db)
+            #expect(throws: BarkVisorError.self) {
+                try ComposeRuntime.requireUnclaimedProject(
+                    id: Self.generatedID.lowercased(), project: generated, db: db,
+                )
+            }
+            for id in ["appa", "app_a", UUID().uuidString] {
                 try ComposeRuntime.requireUnclaimedProject(
                     id: id, project: ComposeRuntime.composeProjectName(id: id), db: db,
                 )

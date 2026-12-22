@@ -43,13 +43,14 @@ public enum ComposeRuntime {
             .appendingPathComponent(id, isDirectory: true)
     }
 
-    /// Compose project for a new Application, unique to exactly this ID.
+    /// Compose project for a new Application.
     ///
-    /// A generated ID keeps the name every release has given it. Any other ID is
+    /// A UUID keeps the name every release has given it, and `requireUnclaimedProject`
+    /// refuses a second spelling of the same UUID. Any other ID is
     /// reduced to the characters Compose accepts in a project name, so a digest of
     /// the ID as written keeps IDs that differ only by case or punctuation apart.
     public static func composeProjectName(id: String) -> String {
-        if let uuid = UUID(uuidString: id), uuid.uuidString == id {
+        if UUID(uuidString: id) != nil {
             return "barkvisor-" + id.replacingOccurrences(of: "-", with: "").lowercased()
         }
         let readable = id.lowercased().prefix(40).map { char -> Character in
