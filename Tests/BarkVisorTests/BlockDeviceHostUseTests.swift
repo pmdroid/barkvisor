@@ -215,6 +215,37 @@ struct BlockDeviceHostUseTests {
         }
     }
 
+    @Test func `sources that are not block devices do not hide every disk`() {
+        let mounts = """
+        /dev/root / ext4 rw 0 0
+        /dev/fuse /run/user/1000/doc fuse rw 0 0
+        /dev/sdb1 /data ext4 rw 0 0
+        proc /proc proc rw 0 0
+        """
+        let result = BlockDeviceService.blockDeviceMounts(
+            mounts,
+            nodeType: { ["/dev/fuse": .typeCharacterSpecial, "/dev/sdb1": .typeBlockSpecial][$0] },
+            mountedNode: { $0 == "/" ? "sda2" : nil },
+        )
+        #expect(result == """
+        /dev/sda2 / ext4 rw 0 0
+        /dev/sdb1 /data ext4 rw 0 0
+        proc /proc proc rw 0 0
+        """)
+    }
+
+    @Test func `a source that stays unknown still protects every disk`() throws {
+        let mounts = "/dev/root / ext4 rw 0 0"
+        let kept = BlockDeviceService.blockDeviceMounts(mounts, nodeType: { _ in nil }, mountedNode: { _ in nil })
+        #expect(kept == mounts)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(
+            at: root.appendingPathComponent("sdb/holders"), withIntermediateDirectories: true,
+        )
+        #expect(BlockDeviceService.hostUseReason(path: "/dev/sdb", mounts: kept, root: root) != nil)
+    }
+
     @Test func `ordinary proc mount targets preserve unused disks`() throws {
         try withDevices(["sda", "sdb"]) { root in
             let mounts = """

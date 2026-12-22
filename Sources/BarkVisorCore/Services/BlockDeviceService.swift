@@ -217,10 +217,51 @@ public enum BlockDeviceService {
                   (try? fileManager.contentsOfDirectory(atPath: sysBlockRoot.path)) != nil else {
                 return ("", "", nil)
             }
-            return (mounts, swaps, readZpoolStatus(mounts: mounts, fileManager: fileManager))
+            let devices = blockDeviceMounts(
+                mounts,
+                nodeType: { try? fileManager.attributesOfItem(atPath: $0)[.type] as? FileAttributeType },
+                mountedNode: { mountedNode(at: $0, fileManager: fileManager) },
+            )
+            return (devices, swaps, readZpoolStatus(mounts: mounts, fileManager: fileManager))
         #else
             return (mounts ?? "", swaps ?? "", "")
         #endif
+    }
+
+    /// Rewrites `/proc/mounts` so every `/dev` source names a block device.
+    ///
+    /// Two sources never do: `/dev/fuse` is a character device, and `/dev/root` is
+    /// what a kernel started without an initramfs calls the root disk, with no such
+    /// node. A source that stays unknown is kept, so the check still fails closed.
+    static func blockDeviceMounts(
+        _ mounts: String,
+        nodeType: (String) -> FileAttributeType?,
+        mountedNode: (String) -> String?,
+    ) -> String {
+        mounts.split(separator: "\n").compactMap { line -> String? in
+            let parts = line.split(whereSeparator: \.isWhitespace)
+            guard parts.count >= 2, parts[0].hasPrefix("/dev/") else { return String(line) }
+            let source = URL(fileURLWithPath: String(parts[0])).resolvingSymlinksInPath().path
+            guard let type = nodeType(source) else {
+                guard let node = mountedNode(String(parts[1])) else { return String(line) }
+                return (["/dev/\(node)"] + parts.dropFirst().map(String.init)).joined(separator: " ")
+            }
+            return type == .typeCharacterSpecial ? nil : String(line)
+        }.joined(separator: "\n")
+    }
+
+    /// Kernel name (`sda1`) of the block device mounted at a mount point.
+    private static func mountedNode(at mountPoint: String, fileManager: FileManager) -> String? {
+        let path = mountPoint.replacingOccurrences(of: "\\040", with: " ")
+        guard let number = try? fileManager.attributesOfItem(atPath: path)[.systemNumber] as? NSNumber else {
+            return nil
+        }
+        let device = number.uint64Value
+        let major = ((device >> 8) & 0xFFF) | ((device >> 32) & ~0xFFF)
+        let minor = (device & 0xFF) | ((device >> 12) & ~0xFF)
+        let link = "/sys/dev/block/\(major):\(minor)"
+        guard fileManager.fileExists(atPath: link) else { return nil }
+        return URL(fileURLWithPath: link).resolvingSymlinksInPath().lastPathComponent
     }
 
     package static func readZpoolStatus(
