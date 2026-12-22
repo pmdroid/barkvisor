@@ -1,3 +1,4 @@
+import Crypto
 import Foundation
 import GRDB
 #if canImport(Darwin)
@@ -11,8 +12,9 @@ import GRDB
 /// Filenames are byte-stable (`{shortID}-{suffix}.sock`) so reconnect/adoption
 /// keeps working. Prefer this type over string surgery on `-qmp.sock` paths.
 public struct VMSockets: Sendable {
-    /// First 12 characters of the VM UUID (path segment prefix).
     public let workloadID: String
+    /// Path segment prefix, see ``endpointToken(vmID:)``. Sockets of a process
+    /// started by an older release carry the first 12 characters of the ID instead.
     public let shortID: String
     public let vnc: URL
     public let serial: URL
@@ -27,8 +29,21 @@ public struct VMSockets: Sendable {
         [vnc, serial, qmp, event, guestAgent, monitor]
     }
 
+    /// 32 hex characters that identify exactly one Workload ID.
+    ///
+    /// A generated ID is already unique, so its own digits are used. Any other
+    /// accepted ID may differ from another one only by case or punctuation, and
+    /// may be longer than a socket path allows, so it is hashed as written.
     public static func endpointToken(vmID: String) -> String {
-        vmID.replacingOccurrences(of: "-", with: "").lowercased()
+        if let uuid = UUID(uuidString: vmID), uuid.uuidString == vmID {
+            return vmID.replacingOccurrences(of: "-", with: "").lowercased()
+        }
+        let digest = SHA256.hash(data: Data(vmID.utf8))
+        return digest.prefix(16).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func legacyToken(vmID: String) -> String {
+        String(vmID.prefix(12))
     }
 
     public init(vmID: String) {
@@ -66,10 +81,19 @@ public struct VMSockets: Sendable {
         }
     }
 
+    /// Whether these names belong to `workloadID`, under the current scheme or
+    /// the one older releases used for a process that is still running.
     public func owned(by workloadID: String) -> Bool {
         if self.workloadID == workloadID { return true }
-        let token = Self.endpointToken(vmID: workloadID)
-        return !shortID.isEmpty && (shortID == token || shortID == String(workloadID.prefix(12)))
+        return shortID == Self.endpointToken(vmID: workloadID)
+            || shortID == Self.legacyToken(vmID: workloadID)
+    }
+
+    /// Whether these are sockets BarkVisor names itself, as opposed to a path
+    /// that a process outside the socket directory chose.
+    var isManaged: Bool {
+        qmp.deletingLastPathComponent().standardizedFileURL.path == Config.socketDir.standardizedFileURL.path
+            || shortID.count == 12
     }
 
     public func setOwnerOnlyPermissions() {

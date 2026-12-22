@@ -214,6 +214,7 @@ public actor VMManager: VMStateQuerying {
             return
         }
         if let sockets = VMSockets(qmpSocketPath: running.qmpSocketPath),
+           sockets.isManaged,
            !sockets.owned(by: vmID) {
             Log.vm.error(
                 "Refusing sockets \(running.qmpSocketPath) for Workload \(vmID)",

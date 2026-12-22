@@ -4,13 +4,12 @@ import Testing
 
 struct VMSocketsTests {
     /// Fixed UUID so reconnect/adoption filename contracts stay byte-stable.
-    private static let fixedVMID = "01234567-89ab-cdef-0123-456789abcdef"
-    private static let expectedShortID = "01234567-89a"
+    private static let fixedVMID = "01234567-89AB-CDEF-0123-456789ABCDEF"
+    private static let expectedShortID = "0123456789abcdef0123456789abcdef"
 
-    @Test func `shortID is first 12 characters of vm id`() {
+    @Test func `shortID is every digit of a generated vm id`() {
         let sockets = VMSockets(vmID: Self.fixedVMID)
         #expect(sockets.shortID == Self.expectedShortID)
-        #expect(Self.expectedShortID.count == 12)
     }
 
     @Test func `socket filenames are stable for fixed uuid`() {
