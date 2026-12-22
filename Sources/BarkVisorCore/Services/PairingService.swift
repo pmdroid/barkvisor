@@ -224,7 +224,7 @@ public enum PairingService {
         guard !joinerHostId.isEmpty else {
             throw PairingError.invalidPayload("hostId is required")
         }
-        if joinerHostId == input.issuerHostId {
+        if joinerHostId.caseInsensitiveCompare(input.issuerHostId) == .orderedSame {
             throw PairingError.selfPair
         }
 

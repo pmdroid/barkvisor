@@ -9,16 +9,19 @@ public final class DeviceRegistry: @unchecked Sendable {
     public static let fileName = "devices.json"
 
     public let fileURL: URL
-    private let lock = NSLock()
+    private let lock: NSLock
 
-    public init(dataDir: URL) {
-        self.fileURL = dataDir
-            .appendingPathComponent(HomeCAService.agentDirectoryName)
-            .appendingPathComponent(Self.fileName)
+    public convenience init(dataDir: URL) {
+        self.init(
+            fileURL: dataDir
+                .appendingPathComponent(HomeCAService.agentDirectoryName)
+                .appendingPathComponent(Self.fileName),
+        )
     }
 
     public init(fileURL: URL) {
         self.fileURL = fileURL
+        self.lock = SharedFileLock.lock(for: fileURL)
     }
 
     public func load() throws -> [DeviceRecord] {

@@ -49,12 +49,18 @@ struct ReissuedCertificateTests {
     }
 
     private func whoami(_ client: AgentMTLSClient, port: Int) async throws -> Int {
-        try await client.send(
-            HomeDeviceProxyRequest(
-                method: "GET",
-                url: #require(URL(string: "https://127.0.0.1:\(port)/api/agent/whoami")),
-            ),
-        ).status
+        try await client.send(whoamiRequest(port: port)).status
+    }
+
+    private func whoamiOnNewConnection(_ client: AgentMTLSClient, port: Int) async throws -> Int {
+        try await client.sendClosingConnect(whoamiRequest(port: port)).status
+    }
+
+    private func whoamiRequest(port: Int) throws -> HomeDeviceProxyRequest {
+        try HomeDeviceProxyRequest(
+            method: "GET",
+            url: #require(URL(string: "https://127.0.0.1:\(port)/api/agent/whoami")),
+        )
     }
 
     private func cleanUp(_ fixture: RenewalFixtures.RenewalFixture) {
@@ -139,12 +145,16 @@ struct ReissuedCertificateTests {
         let fixture = try await pairedOnOlderRelease()
         defer { cleanUp(fixture) }
         let receipt = try #require(try PairingService.loadReceipt(dataDir: fixture.joinerDir))
-        try HomeMembershipAuthority(dataDir: fixture.issuerDir).removeMember(
-            hostId: fixture.joinerId, localHostId: fixture.issuerId,
-        )
         try await withServer(fixture.issuer, dataDir: fixture.issuerDir, hostId: fixture.issuerId) { port in
             let client = RenewalFixtures.memberClient(material: fixture.joiner, receipt: receipt)
-            await #expect(throws: (any Error).self) { try await whoami(client, port: port) }
+            let before = try await whoamiOnNewConnection(client, port: port)
+            #expect(before == 200)
+            try HomeMembershipAuthority(dataDir: fixture.issuerDir).removeMember(
+                hostId: fixture.joinerId, localHostId: fixture.issuerId,
+            )
+            await #expect(throws: (any Error).self) {
+                try await whoamiOnNewConnection(client, port: port)
+            }
         }
     }
 
@@ -165,16 +175,19 @@ struct ReissuedCertificateTests {
             hostId: fixture.joinerId,
             presenting: receipt.issuedCertificatePEM,
         ) { port in
-            let home = AgentMTLSClient(
-                material: fixture.issuer, presentationCertificatePEM: reissued.certificatePEM,
-            )
-            #expect(try await whoami(home, port: port) == 200)
-            #expect(
-                try HomeMembershipAuthority(dataDir: fixture.joinerDir)
-                    .memberFingerprints(hostId: fixture.issuerId)
-                    == [fixture.issuer.deviceFingerprint, reissued.fingerprint],
-            )
-            #expect(try await whoami(home, port: port) == 200)
+            // Same process, same key: only the certificate tells the two clients apart.
+            for pem in [fixture.issuer.deviceCertificatePEM, reissued.certificatePEM, reissued.certificatePEM] {
+                let home = AgentMTLSClient(
+                    material: fixture.issuer,
+                    presentationCertificatePEM: pem,
+                    trustCertificatePEMs: [fixture.issuer.caCertificatePEM],
+                )
+                let status = try await whoami(home, port: port)
+                #expect(status == 200)
+            }
+            let listed = try HomeMembershipAuthority(dataDir: fixture.joinerDir)
+                .memberFingerprints(hostId: fixture.issuerId)
+            #expect(listed == [fixture.issuer.deviceFingerprint, reissued.fingerprint])
         }
     }
 
@@ -196,6 +209,11 @@ struct ReissuedCertificateTests {
         let impostor = try HomeCAService.loadOrCreate(dataDir: impostorDir, hostId: fixture.issuerId)
 
         try await withServer(fixture.joiner, dataDir: fixture.joinerDir, hostId: fixture.joinerId) { port in
+            let home = AgentMTLSClient(
+                material: fixture.issuer, trustCertificatePEMs: [fixture.joiner.caCertificatePEM],
+            )
+            let homeStatus = try await whoami(home, port: port)
+            #expect(homeStatus == 200)
             for (material, pem) in [
                 (sibling, siblingCertificate.certificatePEM),
                 (impostor, impostor.deviceCertificatePEM),
@@ -222,13 +240,85 @@ struct ReissuedCertificateTests {
         )
     }
 
+    // MARK: - Records on disk
+
+    @Test func `a reissued certificate stays accepted when recording it is cut short`() async throws {
+        let fixture = try await pairedOnOlderRelease()
+        defer { cleanUp(fixture) }
+        let authority = HomeMembershipAuthority(dataDir: fixture.joinerDir)
+        let blocked = fixture.joinerDir.appendingPathComponent("not-a-directory")
+        try Data().write(to: blocked)
+        #expect(throws: (any Error).self) {
+            try authority.recordReissuedCertificate(
+                hostId: fixture.issuerId,
+                fingerprint: "reissued",
+                source: .pairedHomeCA,
+                pins: PeerPinStore(fileURL: blocked.appendingPathComponent("pins.json")),
+            )
+        }
+        // Whatever reached the disk, both ways to recognize the certificate still work.
+        for source in [DeviceTrust.Source.pairedHomeCA, .pinned] {
+            #expect(
+                authority.authorizeCertificate(
+                    hostId: fixture.issuerId, fingerprint: "reissued", source: source,
+                ) == .allow,
+            )
+        }
+    }
+
+    @Test func `changes made at the same time are all kept`() throws {
+        let dir = try RenewalFixtures.isolatedDir("parallel")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let count = 40
+        DispatchQueue.concurrentPerform(iterations: count) { index in
+            // Every caller in the server opens its own instances.
+            let authority = HomeMembershipAuthority(dataDir: dir)
+            _ = try? authority.beginAdmission(
+                exchangeId: "exchange-\(index)", hostId: "device-\(index)", fingerprint: "key-\(index)",
+            )
+            _ = try? PeerPinStore(dataDir: dir).pin(hostId: "device-\(index)", fingerprint: "key-\(index)")
+            _ = try? DeviceRegistry(dataDir: dir).upsert(
+                hostId: "device-\(index)", fingerprint: "key-\(index)", agentHost: nil, agentPort: 7_778,
+            )
+        }
+        let ledger = try HomeMembershipAuthority(dataDir: dir).load()
+        #expect(ledger.members.count == count)
+        #expect(ledger.revision == count)
+        #expect(try PeerPinStore(dataDir: dir).load().count == count)
+        #expect(try DeviceRegistry(dataDir: dir).load().count == count)
+    }
+
+    @Test func `a reissued certificate is used without a restart`() throws {
+        let dir = try RenewalFixtures.isolatedDir("reissued")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let hostId = UUID().uuidString
+        let material = try HomeCAService.loadOrCreate(dataDir: dir, hostId: hostId)
+        let before = try HomeDevicesMTLS.client(dataDir: dir, hostId: hostId)
+        #expect(before.presentationCertificatePEM == material.deviceCertificatePEM)
+
+        let reissued = try reissue(material, hostId: hostId, dataDir: dir)
+        try Data(reissued.certificatePEM.utf8).write(
+            to: HomeCAService.agentDirectory(in: dir)
+                .appendingPathComponent(HomeCAService.deviceCertificateFileName),
+        )
+        let after = try HomeDevicesMTLS.client(dataDir: dir, hostId: hostId)
+        #expect(after.presentationCertificatePEM == reissued.certificatePEM)
+    }
+
+    /// Reissued the way a Home does it: same key, new certificate, usually of the same length.
     private func reissue(
         _ material: HomeCertificateMaterial, hostId: String, dataDir: URL,
     ) throws -> IssuedDeviceCertificate {
-        try HomeCAService.issueDeviceCert(
-            hostId: hostId,
-            csrPEM: HomeCAService.makeDeviceCSR(hostId: hostId, keyPEM: material.deviceKeyPEM),
-            material: material,
-        )
+        var issued: IssuedDeviceCertificate
+        var attempts = 0
+        repeat {
+            issued = try HomeCAService.issueDeviceCert(
+                hostId: hostId,
+                csrPEM: HomeCAService.makeDeviceCSR(hostId: hostId, keyPEM: material.deviceKeyPEM),
+                material: material,
+            )
+            attempts += 1
+        } while issued.certificatePEM.count != material.deviceCertificatePEM.count && attempts < 50
+        return issued
     }
 }

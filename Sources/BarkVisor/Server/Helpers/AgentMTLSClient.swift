@@ -220,7 +220,17 @@ private final class AgentMTLSRuntime: @unchecked Sendable {
     /// NIO sockets (not Network.framework) so `certificateChain` works on macOS.
     private let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
     private let lock = NSLock()
-    private var clients: [String: HTTPClient] = [:]
+    private var clients: [Key: HTTPClient] = [:]
+
+    /// The certificates themselves, so a renewed one never reuses a connection that
+    /// still presents the one it replaced.
+    private struct Key: Hashable {
+        var presentationCertificatePEM: String
+        var trustCertificatePEMs: [String]
+        var deviceFingerprint: String
+        var timeoutSeconds: Int64
+        var readTimeoutSeconds: Int64
+    }
 
     func client(
         for material: HomeCertificateMaterial,
@@ -230,9 +240,13 @@ private final class AgentMTLSRuntime: @unchecked Sendable {
         readTimeoutSeconds: Int64? = nil,
     ) throws -> HTTPClient {
         let readTimeout = readTimeoutSeconds ?? timeoutSeconds
-        let trustKey = trustCertificatePEMs.map(\.count).map(String.init).joined(separator: ",")
-        let key =
-            "\(material.caFingerprint)|\(presentationCertificatePEM.count)|\(trustKey)|\(timeoutSeconds)|\(readTimeout)"
+        let key = Key(
+            presentationCertificatePEM: presentationCertificatePEM,
+            trustCertificatePEMs: trustCertificatePEMs,
+            deviceFingerprint: material.deviceFingerprint,
+            timeoutSeconds: timeoutSeconds,
+            readTimeoutSeconds: readTimeout,
+        )
         lock.lock()
         defer { lock.unlock() }
         if let existing = clients[key] {
@@ -298,8 +312,8 @@ private final class AgentMTLSRuntime: @unchecked Sendable {
     }
 }
 
-/// One `AgentMTLSClient` per local Home CA so controllers do not rebuild
-/// TLS material on every member proxy.
+/// One `AgentMTLSClient` for the certificates on disk so controllers do not rebuild
+/// TLS material on every member proxy. A renewed certificate gets a new one.
 enum HomeDevicesMTLS {
     static func client(dataDir: URL, hostId: String) throws -> AgentMTLSClient {
         try HomeDevicesMTLSCache.shared.client(dataDir: dataDir, hostId: hostId)
@@ -309,13 +323,34 @@ enum HomeDevicesMTLS {
 private final class HomeDevicesMTLSCache: @unchecked Sendable {
     static let shared = HomeDevicesMTLSCache()
     private let lock = NSLock()
-    private var cached: (key: String, client: AgentMTLSClient)?
+    private var cached: (key: Key, client: AgentMTLSClient)?
+
+    private struct Key: Equatable {
+        var dataDir: String
+        var hostId: String
+        var issuedCertificatePEM: String?
+        var deviceCertificate: Data?
+        var caCertificate: Data?
+
+        init(dataDir: URL, hostId: String, receipt: PairingPeerReceipt?) {
+            let agent = HomeCAService.agentDirectory(in: dataDir)
+            self.dataDir = dataDir.path
+            self.hostId = hostId
+            self.issuedCertificatePEM = receipt?.issuedCertificatePEM
+            self.deviceCertificate = try? Data(
+                contentsOf: agent.appendingPathComponent(HomeCAService.deviceCertificateFileName),
+            )
+            self.caCertificate = try? Data(
+                contentsOf: agent.appendingPathComponent(HomeCAService.caCertificateFileName),
+            )
+        }
+    }
 
     func client(dataDir: URL, hostId: String) throws -> AgentMTLSClient {
         let receipt = try PairingService.loadReceipt(dataDir: dataDir)
-        let key = "\(dataDir.path)|\(hostId)|\(receipt?.issuedFingerprint ?? "-")"
+        let current = Key(dataDir: dataDir, hostId: hostId, receipt: receipt)
         lock.lock()
-        if let cached, cached.key == key {
+        if let cached, cached.key == current {
             let client = cached.client
             lock.unlock()
             return client
@@ -335,6 +370,10 @@ private final class HomeDevicesMTLSCache: @unchecked Sendable {
             presentationCertificatePEM: presented,
             trustCertificatePEMs: trusts,
         )
+        // Loading may have created or renewed the files.
+        var key = current
+        key.deviceCertificate = Data(material.deviceCertificatePEM.utf8)
+        key.caCertificate = Data(material.caCertificatePEM.utf8)
         lock.lock()
         self.cached = (key, created)
         lock.unlock()

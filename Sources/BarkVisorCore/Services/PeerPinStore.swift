@@ -24,21 +24,24 @@ public final class PeerPinStore: @unchecked Sendable {
     public static let fileName = "pins.json"
 
     public let fileURL: URL
-    private let lock = NSLock()
+    private let lock: NSLock
     /// Handshake reads this cache so the NIO loop does not decode `pins.json`.
     /// Reloaded when the on-disk generation (mtime/size) changes so pairing
     /// and the agent listener stay consistent without sharing an instance.
     private var cachedPins: [PeerPin]?
     private var cachedGeneration: FileGeneration?
 
-    public init(dataDir: URL) {
-        self.fileURL = dataDir
-            .appendingPathComponent(HomeCAService.agentDirectoryName)
-            .appendingPathComponent(Self.fileName)
+    public convenience init(dataDir: URL) {
+        self.init(
+            fileURL: dataDir
+                .appendingPathComponent(HomeCAService.agentDirectoryName)
+                .appendingPathComponent(Self.fileName),
+        )
     }
 
     public init(fileURL: URL) {
         self.fileURL = fileURL
+        self.lock = SharedFileLock.lock(for: fileURL)
     }
 
     public func load() throws -> [PeerPin] {

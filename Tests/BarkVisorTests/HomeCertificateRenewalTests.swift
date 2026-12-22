@@ -277,16 +277,21 @@ struct HomeCertificateRenewalTests {
         var presentedFingerprint = issued.issuedFingerprint
         var admitted: [String] = []
         for _ in 0 ..< 4 {
-            let response = try RenewalFixtures.issue(
-                issuerDir: issuerDir,
-                issuerId: issuerId,
-                joinerId: joinerId,
-                presentedPEM: presented,
-                presentedFingerprint: presentedFingerprint,
-                csrPEM: csr,
-            )
-            // The member never saw the first answer, so it presents the old
-            // leaf again: that leaf must still be authorized.
+            func renew() throws -> AgentCertificateRenewResponse {
+                try RenewalFixtures.issue(
+                    issuerDir: issuerDir,
+                    issuerId: issuerId,
+                    joinerId: joinerId,
+                    presentedPEM: presented,
+                    presentedFingerprint: presentedFingerprint,
+                    csrPEM: csr,
+                )
+            }
+            // The member never saw the first answer, so it asks again with the
+            // old leaf, and that leaf stays authorized.
+            let lost = try renew()
+            let response = try renew()
+            #expect(response.fingerprint != lost.fingerprint)
             #expect(
                 HomeMembershipAuthority(dataDir: issuerDir).authorizeCertificate(
                     hostId: joinerId,

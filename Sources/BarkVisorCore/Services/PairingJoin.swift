@@ -27,7 +27,7 @@ extension PairingService {
         if response.agentPort != expected.agentPort {
             throw PairingError.invalidPayload("Issuer agentPort does not match the pairing code")
         }
-        if response.hostId == localHostId {
+        if response.hostId.caseInsensitiveCompare(localHostId) == .orderedSame {
             throw PairingError.selfPair
         }
         if response.apiVersion != APIContract.version {
@@ -137,7 +137,7 @@ extension PairingService {
         guard let host = payload.host, !host.isEmpty else {
             throw PairingError.invalidPayload("Pairing host is missing from the QR / request")
         }
-        if payload.hostId == hostId {
+        if payload.hostId.caseInsensitiveCompare(hostId) == .orderedSame {
             throw PairingError.selfPair
         }
 

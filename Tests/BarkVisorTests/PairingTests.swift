@@ -321,21 +321,23 @@ struct PairingTests {
             offers: offers,
         )
         let csr = try HomeCAService.makeDeviceCSR(hostId: hostId, keyPEM: material.deviceKeyPEM)
-        #expect(throws: PairingError.selfPair) {
-            try PairingService.redeem(
-                PairingService.RedeemInput(
-                    dataDir: dir,
-                    issuerHostId: hostId,
-                    request: PairingRedeemRequest(
-                        code: issued.code,
-                        hostId: hostId,
-                        csrPEM: csr,
-                        deviceCertificatePEM: material.deviceCertificatePEM,
-                        caCertificatePEM: material.caCertificatePEM,
+        for spelling in [hostId, hostId.lowercased(), hostId.uppercased()] {
+            #expect(throws: PairingError.selfPair) {
+                try PairingService.redeem(
+                    PairingService.RedeemInput(
+                        dataDir: dir,
+                        issuerHostId: hostId,
+                        request: PairingRedeemRequest(
+                            code: issued.code,
+                            hostId: spelling,
+                            csrPEM: csr,
+                            deviceCertificatePEM: material.deviceCertificatePEM,
+                            caCertificatePEM: material.caCertificatePEM,
+                        ),
                     ),
-                ),
-                offers: offers,
-            )
+                    offers: offers,
+                )
+            }
         }
         #expect(throws: PairingError.self) {
             try PairingService.redeem(

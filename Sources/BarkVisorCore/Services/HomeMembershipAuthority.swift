@@ -174,10 +174,11 @@ public final class HomeMembershipAuthority: @unchecked Sendable {
     public static let managementPublicKeyFileName = "management.pub"
 
     public let dataDir: URL
-    private let lock = NSLock()
+    private let lock: NSLock
 
     public init(dataDir: URL) {
         self.dataDir = dataDir
+        self.lock = SharedFileLock.lock(for: Self.ledgerURL(in: dataDir))
     }
 
     public static func ledgerExists(dataDir: URL) -> Bool {
@@ -531,14 +532,12 @@ public final class HomeMembershipAuthority: @unchecked Sendable {
             superseding: fingerprint,
             issued: fingerprint,
         )
-        _ = try applyFingerprintsLocked(
-            wanted,
-            hostId: target,
-            ledger: &ledger,
-            index: position,
-            now: now,
-            pinStore: pins ?? PeerPinStore(dataDir: dataDir),
-        )
+        // The ledger lands first here. The issuer already vouches for this certificate, so
+        // a missing pin changes nothing, while a pin without a ledger entry would hide the
+        // issuer and leave the certificate refused.
+        updateRecord(&ledger, index: position, fingerprints: wanted, now: now)
+        try persistLocked(ledger)
+        try (pins ?? PeerPinStore(dataDir: dataDir)).set(hostId: target, fingerprints: wanted, now: now)
     }
 
     /// Whether an active record may present a certificate it does not list yet.
@@ -587,13 +586,19 @@ public final class HomeMembershipAuthority: @unchecked Sendable {
         now: Date,
         pinStore: PeerPinStore,
     ) throws -> HomeMembershipLedger {
-        ledger.revision += 1
-        ledger.members[index].keyFingerprints = wanted
-        ledger.members[index].revision = ledger.revision
-        ledger.lastSnapshotAt = now.timeIntervalSince1970
+        updateRecord(&ledger, index: index, fingerprints: wanted, now: now)
         try pinStore.set(hostId: hostId, fingerprints: wanted, now: now)
         try persistLocked(ledger)
         return ledger
+    }
+
+    private func updateRecord(
+        _ ledger: inout HomeMembershipLedger, index: Int, fingerprints: [String], now: Date,
+    ) {
+        ledger.revision += 1
+        ledger.members[index].keyFingerprints = fingerprints
+        ledger.members[index].revision = ledger.revision
+        ledger.lastSnapshotAt = now.timeIntervalSince1970
     }
 
     private func orderedUnique(_ fingerprints: [String]) -> [String] {
