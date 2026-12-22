@@ -350,7 +350,7 @@ async function finishSetup() {
                 ✓ {{ syncStatus.imageCount }} images and {{ syncStatus.templateCount }} templates
                 synced
               </span>
-              <span v-else-if="syncStatus.error" class="ln err">✗ {{ syncStatus.error }}</span>
+              <span v-else-if="syncStatus.error" class="ln err">✗ catalog not loaded</span>
             </div>
             <ProgressBar v-if="syncStatus?.syncing" :indeterminate="true" class="sync-progress" />
             <div class="sync-status" :class="{ ok: syncStatus?.done && !syncStatus?.error }">
@@ -360,6 +360,9 @@ async function finishSetup() {
                 {{ syncStatus.templateCount }} templates synced
               </template>
             </div>
+            <p v-if="syncStatus?.done && !syncStatus.error && syncStatus.note" class="sub">
+              {{ syncStatus.note }}
+            </p>
             <FormError v-if="syncStatus?.error" :message="syncStatus.error" />
             <FormError v-if="error" :message="error" />
             <div class="actions">
@@ -371,9 +374,16 @@ async function finishSetup() {
                 loading-text="Syncing..."
                 @click="startSync"
               >
-                Sync catalog
+                {{ syncStatus?.error ? 'Try again' : 'Sync catalog' }}
               </AppButton>
-              <AppButton v-if="!syncStatus" variant="ghost" @click="nextStep">Skip</AppButton>
+              <AppButton
+                v-if="!syncStatus || syncStatus.error"
+                variant="ghost"
+                :disabled="loading"
+                @click="nextStep"
+              >
+                {{ syncStatus?.error ? 'Continue without it' : 'Skip' }}
+              </AppButton>
               <AppButton
                 v-if="syncStatus?.done && !syncStatus?.error"
                 variant="primary"

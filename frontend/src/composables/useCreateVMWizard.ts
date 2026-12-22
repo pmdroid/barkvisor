@@ -231,6 +231,8 @@ export function useCreateVMWizard(
   })
 
   const galleryTemplates = computed(() => homeLibrary.templates)
+  /** True until the Library has answered and, when it had no Templates, a sync has ended. */
+  const templatesLoading = ref(true)
 
   const isCloudInitGuest = computed(() => {
     if (galleryKind.value === 'template') return true
@@ -699,19 +701,42 @@ export function useCreateVMWizard(
     }
   }
 
-  onMounted(() => {
-    window.addEventListener('focus', onWindowFocus)
-    document.addEventListener('visibilitychange', onVisibilityChange)
-    void refreshHomeLibrary()
-    void refreshSSHKeys()
+  /** Syncs the built-in lists, waits for them, then reads the Library again. */
+  async function loadMissingTemplates() {
+    templatesLoading.value = true
+    try {
+      const repos = useRepositoryStore()
+      await repos.fetchAll()
+      const builtIn = repos.repositories.filter((repo) => repo.isBuiltIn && repo.repoType !== 'apps')
+      await Promise.allSettled(builtIn.map((repo) => repos.sync(repo.id)))
+      await homeLibrary.fetchAll(devicesStore.devices).catch(() => {})
+    } finally {
+      templatesLoading.value = false
+    }
+  }
+
+  async function loadGallery() {
+    await refreshHomeLibrary()
+    if (galleryTemplates.value.length === 0) {
+      await loadMissingTemplates()
+      return
+    }
+    templatesLoading.value = false
     const repos = useRepositoryStore()
-    void nudgeBuiltInCatalogSync({
+    await nudgeBuiltInCatalogSync({
       list: async () => {
         await repos.fetchAll()
         return repos.repositories
       },
       sync: (id) => api.post(`/repositories/${encodeURIComponent(id)}/sync`),
     })
+  }
+
+  onMounted(() => {
+    window.addEventListener('focus', onWindowFocus)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    void loadGallery()
+    void refreshSSHKeys()
   })
 
   onUnmounted(() => {
@@ -1066,6 +1091,8 @@ export function useCreateVMWizard(
     galleryKind,
     selectedTemplateSlug,
     galleryTemplates,
+    templatesLoading,
+    loadMissingTemplates,
     showHostnameHint,
     step,
     totalSteps,

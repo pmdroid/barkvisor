@@ -12,6 +12,10 @@ import NIOHTTP1
 class SSRFPinnedURLProtocol: URLProtocol, @unchecked Sendable {
     static let timeoutHeader = "X-BarkVisor-SSRF-Timeout"
     static let allowedHostsHeader = "X-BarkVisor-SSRF-Allowed-Hosts"
+    #if canImport(FoundationNetworking)
+        /// Same limit as the catalog fetch, the largest body loaded through this protocol.
+        static let maxBufferedBodyBytes = 64 * 1_024 * 1_024
+    #endif
     private var work: Task<Void, Never>?
     private let finishLock = NSLock()
     private var didFinish = false
@@ -143,14 +147,32 @@ class SSRFPinnedURLProtocol: URLProtocol, @unchecked Sendable {
         let protoClient = client
         protoClient?.urlProtocol(self, didReceive: httpResponse, cacheStoragePolicy: .notAllowed)
         var delivered = 0
-        for try await buffer in final.body {
-            try Task.checkCancellation()
-            let data = Data(buffer.readableBytesView)
-            delivered += data.count
-            if !data.isEmpty {
-                protoClient?.urlProtocol(self, didLoad: data)
+        #if canImport(FoundationNetworking)
+            // Off Darwin, a data task keeps only the last `didLoad`, so a body handed over
+            // in pieces loses everything before the final one. Hand it over once instead.
+            // Image downloads stream through SSRFPinnedFileDownload there, not through here.
+            var body = Data()
+            for try await buffer in final.body {
+                try Task.checkCancellation()
+                delivered += buffer.readableBytes
+                guard delivered <= Self.maxBufferedBodyBytes else {
+                    throw URLError(.dataLengthExceedsMaximum)
+                }
+                body.append(contentsOf: buffer.readableBytesView)
             }
-        }
+            if !body.isEmpty {
+                protoClient?.urlProtocol(self, didLoad: body)
+            }
+        #else
+            for try await buffer in final.body {
+                try Task.checkCancellation()
+                let data = Data(buffer.readableBytesView)
+                delivered += data.count
+                if !data.isEmpty {
+                    protoClient?.urlProtocol(self, didLoad: data)
+                }
+            }
+        #endif
         if let expected = Int(final.head.headers.first(name: "content-length") ?? ""),
            expected > 0, delivered == 0 {
             throw URLError(.cannotParseResponse)

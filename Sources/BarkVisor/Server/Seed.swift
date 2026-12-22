@@ -215,9 +215,28 @@ enum Seeder {
             }) ?? false
     }
 
+    /// True when a built-in image or Template list has never been fetched, so what the
+    /// Library shows is the list shipped with this build.
+    static func usesShippedCatalog() -> Bool {
+        guard let db = try? sharedPool() else { return false }
+        return usesShippedCatalog(db: db)
+    }
+
+    static func usesShippedCatalog(db: DatabasePool) -> Bool {
+        let waiting = try? db.read { database in
+            try ImageRepository
+                .filter(Column("isBuiltIn") == true)
+                .filter([HomeCatalogOrigin.githubImagesURL, HomeCatalogOrigin.githubTemplatesURL]
+                    .contains(Column("url")))
+                .filter(Column("lastSyncedAt") == nil)
+                .fetchCount(database)
+        }
+        return (waiting ?? 0) > 0
+    }
+
     /// Remote catalog first; then the installed share copy; then
-    /// `repos/templates.json` walking up from the working directory
-    /// (`Server/Resources/templates.json` is unused).
+    /// `repos/templates.json` walking up from the working directory; then the list
+    /// shipped inside this build (`Server/Resources/templates.json` is unused).
     private static func loadTemplateCatalog() async throws -> TemplateCatalog? {
         if let url = URL(string: defaultTemplatesURL),
            let data = try? await SSRFCatalogURLFetcher().fetch(url: url),
@@ -228,6 +247,11 @@ enum Seeder {
            let data = try? Data(contentsOf: local),
            let catalog = try? JSONDecoder().decode(TemplateCatalog.self, from: data) {
             Log.server.info("Loaded template catalog from \(local.path)")
+            return catalog
+        }
+        if let data = BundledHomeCatalog.data(repoType: "templates"),
+           let catalog = try? JSONDecoder().decode(TemplateCatalog.self, from: data) {
+            Log.server.info("Loaded the template catalog shipped with BarkVisor")
             return catalog
         }
         return nil

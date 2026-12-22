@@ -77,6 +77,7 @@ packageTargets.append(contentsOf: [
             .copy("API/openapi.yaml"),
             .copy("API/workloadspec.schema.json"),
             .copy("Resources/app-catalog"),
+            .copy("Resources/home-catalog"),
         ],
     ),
     // Vapor HTTP layer: controllers, middleware, server

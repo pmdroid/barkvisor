@@ -206,6 +206,99 @@ struct HomeCatalogDistributionTests {
         #expect(lastGood.load(repoType: "templates") == raw)
     }
 
+    @Test(arguments: [
+        ("images", HomeCatalogOrigin.githubImagesURL),
+        ("templates", HomeCatalogOrigin.githubTemplatesURL),
+    ])
+    func `failed first fetch fills an empty catalog from the shipped list`(
+        repoType: String, url: String,
+    ) async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let pool = try pool(in: dir)
+        let repoId = try await insertRepo(pool, url: url, repoType: repoType)
+        let lastGood = LastGoodCatalogStore(directory: dir)
+        let published = PublishedCatalog()
+        let service = RepositorySyncService(
+            dbPool: pool,
+            lastGood: lastGood,
+            fetcher: RecordingCatalogFetcher(result: .failure(
+                BarkVisorError.repositorySyncFailed("network"),
+            )),
+            publish: { repoType, data in
+                await published.record(repoType: repoType, data: data)
+            },
+        )
+
+        await #expect(throws: (any Error).self) {
+            try await service.sync(repositoryID: repoId)
+        }
+
+        let (rows, repo) = try await pool.read { db in
+            let rows = try repoType == "images"
+                ? RepositoryImage.fetchCount(db) : VMTemplate.fetchCount(db)
+            return try (rows, ImageRepository.fetchOne(db, key: repoId))
+        }
+        #expect(rows > 0)
+        #expect(repo?.lastError != nil)
+        #expect(repo?.lastSyncedAt == nil)
+        #expect(Seeder.usesShippedCatalog(db: pool))
+        #expect(lastGood.load(repoType: repoType) == nil)
+        #expect(await published.data == nil)
+    }
+
+    @Test func `failed fetch leaves a filled catalog alone and a later one replaces the shipped list`()
+        async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let pool = try pool(in: dir)
+        let repoId = try await insertRepo(
+            pool, url: HomeCatalogOrigin.githubTemplatesURL, repoType: "templates",
+        )
+        func service(_ result: Result<Data, Error>) -> RepositorySyncService {
+            RepositorySyncService(dbPool: pool, fetcher: RecordingCatalogFetcher(result: result))
+        }
+        let offline = service(.failure(BarkVisorError.repositorySyncFailed("network")))
+
+        try? await offline.sync(repositoryID: repoId)
+        try await service(.success(templatesJSON())).sync(repositoryID: repoId)
+        try? await offline.sync(repositoryID: repoId)
+
+        let slugs = try await pool.read { db in try VMTemplate.fetchAll(db).map(\.slug) }
+        #expect(slugs.contains("ok-box"))
+        #expect(Set(slugs).count == slugs.count)
+        #expect(!Seeder.usesShippedCatalog(db: pool))
+    }
+
+    @Test(arguments: ["images", "templates"])
+    func `shipped lists are the ones in repos`(repoType: String) throws {
+        let published = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("repos/\(repoType).json")
+        #expect(
+            try BundledHomeCatalog.data(repoType: repoType) == Data(contentsOf: published),
+            "Copy repos/\(repoType).json to Sources/BarkVisorCore/Resources/home-catalog/",
+        )
+    }
+
+    @Test func `setup reports an empty list as a failure and a shipped list with a note`() {
+        let state = SetupController.SyncProgressState()
+        state.start()
+        state.finish(images: 40, templates: 0, usesShippedList: false)
+        #expect(state.status.done)
+        #expect(state.status.error == SetupController.SyncProgressState.emptyListMessage)
+
+        state.start()
+        #expect(state.status.error == nil)
+        state.finish(images: 40, templates: 12, usesShippedList: true)
+        #expect(state.status.error == nil)
+        #expect(state.status.note == SetupController.SyncProgressState.shippedListNote)
+
+        state.start()
+        state.finish(images: 40, templates: 12, usesShippedList: false)
+        #expect(state.status.note == nil)
+    }
+
     @Test func `applied catalog bytes upsert without a remote fetch`() async throws {
         let dir = try tempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
