@@ -30,6 +30,18 @@ Keep the tunnel open and browse to `http://localhost:7777`. This requires port 7
 
 Use the same hostname for later sign-ins. A passkey registered on `localhost` will not sign you in through a different hostname.
 
+### The setup code
+
+Setup from another computer starts with **Enter your setup code**, which shows that the Device is yours. On the Device, run:
+
+```sh
+sudo barkvisor sign-in-code
+```
+
+The command prints the Device's addresses and a one-time code. During setup the code works for 60 minutes; running the command again replaces it. On Windows, leave out `sudo` and use a terminal opened as administrator. For a portable Linux install, run it as the user that runs BarkVisor.
+
+A browser on the Device itself needs no code, and neither does the SSH tunnel.
+
 ## 1. Name the Device
 
 ![Setup welcome screen](img/setup-welcome.png)
@@ -44,7 +56,7 @@ On a private computer, you can select **skip sign-in on this computer**. Setup s
 
 Click **Add passkey** and confirm with Touch ID, Windows Hello, or your password manager. The web console uses a passkey instead of a username and password.
 
-If setup was interrupted after this step, reopen the same address. The wizard can resume at the Library step.
+If setup was interrupted after this step, reopen the same address. The wizard picks up at the Library step. In another browser it first asks you to sign in with the passkey or a [one-time code](settings-passkeys.md#sign-in-without-a-passkey).
 
 ## 3. Choose the image Library folder
 

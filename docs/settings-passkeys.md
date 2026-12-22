@@ -18,6 +18,18 @@ First-run setup registers the first passkey. Add more here.
 
 Sign in later with **Sign in with passkey** on the login page. The native Console also supports passkeys and phone sign-in offers. Password login remains available there for accounts provisioned with a password.
 
+## Sign in without a passkey
+
+When your passkey is out of reach, run this on the Device:
+
+```sh
+sudo barkvisor sign-in-code
+```
+
+It prints the Device's addresses and a one-time code that works for 10 minutes. On the login page, click **Use a one-time code instead** and enter it. Then add a passkey for the address you use here in Settings. Each code works once, a new code replaces the last one, and the [Audit log](settings-audit-log.md) records when one is printed.
+
+On Windows, leave out `sudo` and use a terminal opened as administrator.
+
 If this session skips sign-in, the Passkeys tab is hidden. See [Settings → Security](settings-security.md).
 
 ## Related

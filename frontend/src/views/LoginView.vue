@@ -7,6 +7,7 @@ import AppButton from '../components/ui/AppButton.vue'
 import FormError from '../components/ui/FormError.vue'
 import { isPasskeyAvailable, passkeyBlock } from '../utils/webauthn'
 import PasskeyBlocked from '../components/PasskeyBlocked.vue'
+import SignInCodeForm from '../components/SignInCodeForm.vue'
 
 const auth = useAuthStore()
 const router = useRouter()
@@ -14,6 +15,7 @@ const error = ref('')
 const passkeyLoading = ref(false)
 const showPasskey = isPasskeyAvailable()
 const blocked = passkeyBlock()
+const useCode = ref(false)
 
 async function signInWithPasskey() {
   error.value = ''
@@ -63,6 +65,12 @@ async function signInWithPasskey() {
           @click="signInWithPasskey"
         >Sign in with passkey</AppButton>
         <PasskeyBlocked v-else-if="blocked" :block="blocked" />
+        <div class="login-code">
+          <SignInCodeForm v-if="useCode" @signed-in="router.push('/vms')" />
+          <button v-else type="button" class="login-code-link" @click="useCode = true">
+            Use a one-time code instead
+          </button>
+        </div>
       </div>
       <div class="login-foot">Made with ❤️ in SF</div>
     </div>
@@ -143,6 +151,17 @@ async function signInWithPasskey() {
   margin-top: 4px;
 }
 
+.login-code {
+  margin-top: 16px;
+}
+.login-code-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: 13px;
+  cursor: pointer;
+}
 .login-foot {
   margin-top: 14px;
   text-align: center;

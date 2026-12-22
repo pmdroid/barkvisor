@@ -13,7 +13,7 @@ extension PairingJoinResponse: Content {}
 /// Pairing issue / redeem (PAS-45). JWT on the issuer; redeem is public
 /// and uses a dedicated pairing limiter that stays on when login limiting
 /// is disabled. Join uses the same pairing limiter. Join requires a QR
-/// payload. Join is open until setup completes, then JWT.
+/// payload. Join goes through the setup gate until setup completes, then JWT.
 struct PairingController: RouteCollection {
     let offers: PairingOfferStore
     let setupMiddleware: SetupMiddleware
@@ -203,6 +203,6 @@ struct SetupOrJWTMiddleware: AsyncMiddleware {
         if setup.isSetupComplete {
             return try await jwt.respond(to: request, chainingTo: next)
         }
-        return try await next.respond(to: request)
+        return try await SetupGateMiddleware(keys: jwt.keys).respond(to: request, chainingTo: next)
     }
 }

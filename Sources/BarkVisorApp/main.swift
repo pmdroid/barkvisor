@@ -141,6 +141,7 @@ struct BarkVisorCLI: AsyncParsableCommand {
             subcommands: [
                 Serve.self,
                 Join.self,
+                SignInCode.self,
                 Doctor.self,
                 HostnetExpire.self,
                 DaemonCommand.self,
@@ -188,6 +189,41 @@ struct Join: AsyncParsableCommand {
         FileHandle.standardOutput.write(
             Data("Joined Home. Peer Device \(result.peerHostId)\n".utf8),
         )
+    }
+}
+
+/// Prints an address and a one-time code. Being allowed to run it on the Device is the proof.
+struct SignInCode: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "sign-in-code",
+        abstract: "Print a one-time code to set up or sign in from another computer.",
+        discussion: """
+        Prints the address of this Device and a code that works once. Enter the \
+        code in a browser on another computer to finish setup, or to sign in \
+        when no passkey is at hand. Each run replaces the last code.
+        """,
+    )
+
+    func run() async throws {
+        switch SignInCodeService.dataAccess(dataDir: Config.dataDir, database: Config.dbPath) {
+        case .ready:
+            break
+        case .notStarted:
+            throw ValidationError("BarkVisor has not been started yet. Start it, then try again.")
+        case .needsAdministrator:
+            #if os(Windows)
+                throw ValidationError("Run this command in a terminal opened as administrator.")
+            #else
+                throw ValidationError("Run this command with sudo.")
+            #endif
+        }
+        let database = try AppDatabase(path: Config.dbPath.path)
+        let issued = try await SignInCodeService.issue(
+            db: database.pool,
+            port: SignInCodeService.recordedPort(dataDir: Config.dataDir, fallback: Config.port),
+            joinedHome: PairingService.hasPairedReceipt(dataDir: Config.dataDir),
+        )
+        FileHandle.standardOutput.write(Data(SignInCodeService.renderText(issued).utf8))
     }
 }
 

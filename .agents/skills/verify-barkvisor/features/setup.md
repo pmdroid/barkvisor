@@ -4,6 +4,7 @@
 
 - **Welcome** — Device name field (prefilled from hostname) + checkbox **Private single-user machine — skip sign-in on this computer** + **Continue**. Joining an existing Home is CLI-only: `barkvisor join --code`
 - Create path: **Add a passkey** (localhost or https hostname, not a raw IP) → **Image Library** folder pick → **Image Catalog** sync (or Skip) → **All Set!** → **Launch Dashboard**
+- **Enter your setup code** (another computer) or **Sign in to finish setup** (a passkey exists already) comes before the wizard. The Device's own browser sees neither before the first passkey.
 - Ops-checklist rail tracks 01–05; setup is forced until `/api/setup/status` says `complete`. `/api/setup/complete` rejects until an admin exists and a Library folder is saved.
 
 ## How to get to it (user POV)
@@ -25,7 +26,7 @@ scripts/dev-instance.sh start --name setup-verify --no-provision
 bun helpers/setup-flow.mjs --base "$URL" --dir evidence/run-setup
 ```
 
-`setup-flow.mjs` walks the real user path (welcome → passkey via Chromium virtual authenticator → **Save folder** on the prefilled Library path → catalog skip → launch). Browse is optional; Continue stays disabled until save. Screenshots go into `--dir`. Exit nonzero unless `/api/setup/status` reports `complete:true`. Use `http://localhost`, not `127.0.0.1`. First finish lands on `/dashboard` with the JWT from `POST /api/setup/complete` — no login screen. If the instance already has a passkey, the helper resumes at Library.
+`setup-flow.mjs` walks the real user path (welcome → passkey via Chromium virtual authenticator → **Save folder** on the prefilled Library path → catalog skip → launch). Browse is optional; Continue stays disabled until save. Screenshots go into `--dir`. Exit nonzero unless `/api/setup/status` reports `complete:true`. Use `http://localhost`, not `127.0.0.1`. First finish lands on `/dashboard` with the JWT from `POST /api/setup/complete` — no login screen. If the instance already has a passkey, a new browser has to sign in first: pass `--code` with a code from `barkvisor sign-in-code` (run it with the instance's `BARKVISOR_DATA_DIR`) and the helper resumes at Library. `--code` also covers a remote `--base`, where setup starts with **Enter your setup code**.
 
 `--join-payload` is not a helper flag. Pairing proof is `scripts/dev-instance.sh pair`, not this wizard.
 

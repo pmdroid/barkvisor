@@ -15,6 +15,7 @@ const base = arg('base').replace(/\/$/, '')
 const user = arg('user', 'admin')
 const pass = arg('pass', 'setup-verify-pass')
 const dir = arg('dir')
+const code = arg('code', '')
 const scrubs = []
 for (let i = 0; i < args.length; i++) if (args[i] === '--scrub') scrubs.push(args[i + 1])
 
@@ -74,6 +75,14 @@ try {
 
   await page.goto(`${site}/setup`, { waitUntil: 'networkidle' })
   await page.waitForSelector('.shell', { timeout: 15000 })
+  const codeInput = page.locator('#sign-in-code')
+  if (await codeInput.count() > 0) {
+    await shot('00-code')
+    if (!code) throw new Error('setup asks for a code; pass --code from `barkvisor sign-in-code`')
+    await codeInput.fill(code)
+    await page.click('button:has-text("Use code")')
+    await codeInput.waitFor({ state: 'detached', timeout: 10000 })
+  }
   const resumedLibrary = await page.locator('h1:has-text("Image Library")').count() > 0
   if (!resumedLibrary) {
     await shot('01-welcome')
