@@ -237,7 +237,7 @@ public enum WorkloadApplyService {
                 diff: WorkloadApplyDiff(before: nil, after: spec),
             )
         }
-        try await ComposeRuntime.rejectTakenProject(id: id, db: db)
+        let project = ComposeRuntime.composeProjectName(id: id)
         let now = iso8601.string(from: Date())
         var vm = VM(
             id: id,
@@ -251,7 +251,7 @@ public enum WorkloadApplyService {
             runtime: spec.spec.runtime ?? WorkloadSpec.runtimeDevice,
             runtimeWorkloadId: spec.spec.runtimeWorkloadId,
             composeYaml: spec.spec.compose,
-            composeProject: ComposeRuntime.composeProjectName(id: id),
+            composeProject: project,
             isoIds: nil,
             networkId: nil,
             cloudInitPath: nil,
@@ -277,6 +277,7 @@ public enum WorkloadApplyService {
         vm.syncSpecProjection(bumpGeneration: false)
         let row = vm
         try await db.write { db in
+            try ComposeRuntime.requireUnclaimedProject(id: id, project: project, db: db)
             try row.insert(db)
         }
         let workloadID = id
