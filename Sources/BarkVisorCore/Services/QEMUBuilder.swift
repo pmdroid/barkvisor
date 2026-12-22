@@ -1,3 +1,4 @@
+import Crypto
 import Foundation
 
 public struct QEMULaunchConfig: Sendable {
@@ -975,33 +976,15 @@ public enum QEMUBuilder {
 // swiftlint:enable file_length
 
 extension QEMUBuilder {
+    /// The value QEMU gets for `-uuid`, which accepts nothing but a UUID.
+    ///
+    /// A Workload may have a chosen ID such as `prod-vm`. Its UUID is derived from a
+    /// digest of the ID, so it is the same on every start and differs between IDs.
     public static func runtimeUUID(_ vmID: String) -> String {
         if UUID(uuidString: vmID) != nil { return vmID }
-        let digest = Data(vmID.utf8)
-        var bytes = [UInt8](repeating: 0, count: 16)
-        for (index, byte) in digest.enumerated() {
-            bytes[index % 16] ^= byte
-        }
-        bytes[6] = (bytes[6] & 0x0F) | 0x40
+        var bytes = Array(SHA256.hash(data: Data(vmID.utf8)).prefix(16))
+        bytes[6] = (bytes[6] & 0x0F) | 0x80 // version 8: application-defined
         bytes[8] = (bytes[8] & 0x3F) | 0x80
-        return String(
-            format: "%02X%02X%02X%02X-%02X%02X-%02X%02X-%02X%02X-%02X%02X%02X%02X%02X%02X",
-            bytes[0],
-            bytes[1],
-            bytes[2],
-            bytes[3],
-            bytes[4],
-            bytes[5],
-            bytes[6],
-            bytes[7],
-            bytes[8],
-            bytes[9],
-            bytes[10],
-            bytes[11],
-            bytes[12],
-            bytes[13],
-            bytes[14],
-            bytes[15],
-        )
+        return bytes.withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)).uuidString }
     }
 }
