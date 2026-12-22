@@ -5,7 +5,7 @@ import Testing
 struct RuntimeUUIDTests {
     private static let generatedID = "11111111-1111-4111-8111-111111111111"
 
-    @Test func `human readable ID maps to a stable QEMU UUID`() throws {
+    @Test func `human readable ID maps to a stable QEMU UUID`() {
         // A fixed value, because a Workload keeps its identity across releases.
         #expect(QEMUBuilder.runtimeUUID("prod-vm") == "678A6215-C02A-8FF3-B3FF-F2832D7CB12B")
         #expect(QEMUBuilder.runtimeUUID(Self.generatedID) == Self.generatedID)
