@@ -16,13 +16,13 @@ on:
       - "v*"
 
 permissions:
-  # read for checkout/build; write so tag builds can attach assets to the GitHub Release
-  contents: write
+  contents: read
 
 jobs:
   package:
     name: Build packages (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -33,6 +33,8 @@ jobs:
             runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
 
       - name: Install system deps
         run: |
@@ -41,13 +43,11 @@ jobs:
             curl ca-certificates binutils \
             libcurl4-openssl-dev libxml2-dev libsqlite3-0 libncurses-dev \
             zlib1g-dev libzstd-dev libedit-dev uuid-dev pkg-config \
-            dpkg-dev fakeroot rpm \
-            bun 2>/dev/null || true
-          # bun may not be in apt — install via official script if missing
-          if ! command -v bun >/dev/null 2>&1; then
-            curl -fsSL https://bun.sh/install | bash
-            echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
-          fi
+            dpkg-dev fakeroot rpm
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.3.14"
 
       - name: Install Swift 6.3.3
         run: |
@@ -67,14 +67,17 @@ jobs:
       - name: Build SPA
         run: |
           cd frontend
-          bun install
+          bun install --frozen-lockfile
           bun run build
           test -f dist/index.html
 
       - name: Resolve version
         id: ver
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
         run: |
-          V="${{ github.event.inputs.version }}"
+          set -euo pipefail
+          V="${INPUT_VERSION}"
           if [ -z "$V" ] && [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             V="${GITHUB_REF_NAME#v}"
           fi
@@ -85,10 +88,12 @@ jobs:
           echo "Resolved VERSION=$V"
 
       - name: Inject version into Config.swift
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
         run: |
           # shellcheck source=scripts/lib/inject-version.sh
           source scripts/lib/inject-version.sh
-          barkvisor_inject_config_version "${{ steps.ver.outputs.version }}"
+          barkvisor_inject_config_version "$VERSION"
 
       - name: Build release binary
         run: |
@@ -111,7 +116,7 @@ jobs:
           ./scripts/build-linux-packages.sh .build/release/BarkVisorApp
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: barkvisor-linux-${{ matrix.arch }}
           path: |
@@ -123,35 +128,46 @@ jobs:
             build/linux-packages/arch/PKGBUILD
           if-no-files-found: error
 
-      # Attach Linux packages to the GitHub Release for this tag.
-      # workflow_dispatch keeps CI artifacts only (no Release mutation).
-      # Uses --clobber so re-running the tag workflow refreshes Linux assets without
-      # removing differently named macOS .pkg files on the same release.
+  # Attach Linux packages to the GitHub Release for this tag.
+  # Runs only for v* tag pushes with contents: write isolated from build jobs.
+  # Uses --clobber so re-running the tag workflow refreshes Linux assets without
+  # removing differently named macOS .pkg files on the same release.
+  publish-release:
+    name: Attach Linux packages to GitHub Release
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download built packages
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: barkvisor-linux-*
+          path: dist
+
       - name: Attach packages to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
           mapfile -t files < <(
-            find build/linux-packages -maxdepth 1 -type f \
+            find dist -type f \
               \( -name '*.deb' -o -name '*.rpm' -o -name '*.tar.gz' -o -name '*.sha256' \) \
               | sort
           )
           if [ "${#files[@]}" -eq 0 ]; then
-            echo "error: no package files under build/linux-packages to upload" >&2
+            echo "error: no package files under dist to upload" >&2
             exit 1
           fi
           echo "Uploading ${#files[@]} file(s) to release $TAG:"
           printf '  %s\n' "${files[@]}"
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            # Matrix legs (amd64/arm64) race here: if create loses, the
-            # winner's release must exist before we fall through to upload.
             gh release create "$TAG" \
               --title "BarkVisor ${TAG#v}" \
               --generate-notes \
-              --verify-tag \
-              || gh release view "$TAG" >/dev/null
+              --verify-tag
           fi
           gh release upload "$TAG" "${files[@]}" --clobber
